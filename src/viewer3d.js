@@ -44,7 +44,7 @@ export class Viewer3D {
     this.clip = { axis: null, value: 0, flip: false };
     this.snapModes = { vertex: true, mid: true, edge: true, face: true };
     this._dirty = true;
-    const loop = () => { requestAnimationFrame(loop); this.renderIfNeeded(); };
+    const loop = () => { if (this._disposed) return; requestAnimationFrame(loop); this.renderIfNeeded(); };
     loop();
   }
 
@@ -234,6 +234,7 @@ export class Viewer3D {
   }
 
   dispose() {
+    this._disposed = true;
     for (const b of this.buckets) { b.mesh.geometry.disposeBoundsTree && b.mesh.geometry.disposeBoundsTree(); b.mesh.geometry.dispose(); b.mesh.material.dispose(); }
     if (this.edges) { this.edges.geometry.dispose(); }
     this.root.clear(); this.highlight.clear();

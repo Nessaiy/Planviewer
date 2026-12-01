@@ -10,7 +10,7 @@
 <header id="toolbar">
   <div class="brand" title="Planviewer – Ingenieurbüro Kuhlmann"><span class="logo"></span><span>Planviewer</span></div>
   <div class="tgroup">
-    <button id="btnOpen" class="tb wide" title="Plan oder Modell öffnen (Strg+O)&#10;DWG, DXF, PDF oder IFC"><i data-icon="open"></i><span>Öffnen</span></button>
+    <button id="btnOpen" class="tb wide" title="Plan oder Modell öffnen (Strg+O)&#10;DWG, DXF, PDF oder IFC – mehrere Dateien gleichzeitig möglich, jede kommt in einen eigenen Tab"><i data-icon="open"></i><span>Öffnen</span></button>
     <div class="dd">
       <button id="btnRecent" class="tb" title="Zuletzt geöffnete Dateien"><i data-icon="recent"></i></button>
       <div id="recentMenu" class="menu"></div>
@@ -19,7 +19,7 @@
   </div>
   <div class="tgroup" id="tools">
     <button class="tb tool active" data-tool="select" title="Auswählen / Navigieren (Esc)&#10;Linke Maustaste ziehen = verschieben (2D) bzw. drehen (3D)"><i data-icon="cursor"></i><span>Auswahl</span></button>
-    <button class="tb tool" data-tool="dist" title="Strecke messen (M)&#10;Zwei Punkte anklicken. Umschalttaste = waagerecht/senkrecht"><i data-icon="dist"></i><span>Strecke</span></button>
+    <button class="tb tool" data-tool="dist" title="Strecke messen (M)&#10;1. Anfangspunkt, 2. Endpunkt, 3. Lage der Maßlinie anklicken.&#10;Umschalttaste = waagerecht/senkrecht. Enter/Rechtsklick nach dem 2. Punkt = Maßlinie direkt auf den Punkten."><i data-icon="dist"></i><span>Strecke</span></button>
     <button class="tb tool" data-tool="chain" title="Kette messen (K)&#10;Mehrere Punkte nacheinander, Doppelklick/Enter beendet. Zeigt Teil- und Gesamtlängen"><i data-icon="chain"></i><span>Kette</span></button>
     <button class="tb tool" data-tool="angle" title="Winkel messen (W)&#10;1. Scheitelpunkt, 2. Punkt auf Schenkel 1, 3. Punkt auf Schenkel 2"><i data-icon="angle"></i><span>Winkel</span></button>
     <button class="tb tool" data-tool="area" title="Fläche messen (A)&#10;Eckpunkte anklicken, Doppelklick/Enter/Rechtsklick schließt die Fläche"><i data-icon="area"></i><span>Fläche</span></button>
@@ -41,20 +41,30 @@
     <button id="btnFit" class="tb" title="Alles zeigen (Pos1 oder F)"><i data-icon="fit"></i></button>
     <button id="btnCopyImg" class="tb" title="Ansicht mit Messungen als Bild in die Zwischenablage (Strg+Umschalt+C)&#10;z. B. zum Einfügen in Word oder E-Mail"><i data-icon="copy"></i></button>
     <button id="btnPng" class="tb" title="Ansicht mit Messungen als PNG-Bild speichern"><i data-icon="image"></i></button>
+    <button id="btnPdf" class="tb" title="Als PDF speichern (Strg+Umschalt+S)&#10;PDF-Plan: Kopie des Plans, eure Messungen, Notizen und Wolken stehen darin als echte PDF-Kommentare (Acrobat/Bluebeam). Das Original bleibt unverändert.&#10;DWG/DXF/IFC: aktuelle Ansicht mit Messungen als PDF (A3)"><i data-icon="pdf"></i></button>
     <button id="btnSave" class="tb" title="Speichern (Strg+S): Messungen und ausgeblendete Ebenen/Bauteile&#10;Werden neben der Plandatei als .planviewer.json abgelegt und beim nächsten Öffnen automatisch geladen"><i data-icon="save"></i></button>
   </div>
   <div class="spacer"></div>
   <div class="tgroup"><button id="btnHelp" class="tb" title="Tastenkürzel und Hilfe (F1)"><i data-icon="help"></i></button></div>
 </header>
 
+<nav id="tabbar" class="hidden">
+  <div id="tabs"></div>
+  <button id="tabAdd" title="Weitere Datei öffnen (Strg+O) – mehrere auf einmal möglich">+</button>
+</nav>
+
 <main>
   <aside id="side">
     <div class="tabs">
       <button class="tab active" data-tab="layers" id="tabLayers" title="Ebenen (2D) bzw. Modellstruktur (3D)">Ebenen</button>
+      <button class="tab hidden" data-tab="toc" id="tabToc" title="Inhalt des PDF: Kapitel/Lesezeichen bzw. Seitenliste – Klick springt zur Stelle">Inhalt</button>
       <button class="tab" data-tab="meas" title="Liste aller Messungen und Beschriftungen">Messungen <span id="measCount" class="badge">0</span></button>
     </div>
     <div class="tabpage active" id="page-layers">
       <div id="layerPanel"></div>
+    </div>
+    <div class="tabpage" id="page-toc">
+      <div id="tocPanel"></div>
     </div>
     <div class="tabpage" id="page-meas">
       <div class="paneltools">
@@ -82,7 +92,7 @@
     </div>
     <div id="pdfCtl" class="hidden">
       <button id="pdfPrev" title="Vorherige Seite (Bild ↑)">◀</button>
-      <span id="pdfPage">Seite 1 / 1</span>
+      <span class="pl">Seite</span><input id="pdfPageNo" type="number" min="1" value="1" title="Seitenzahl eingeben und Enter drücken"><span id="pdfPageCount">/ 1</span>
       <button id="pdfNext" title="Nächste Seite (Bild ↓)">▶</button>
     </div>
     <div id="pdfBusy" class="hidden" title="PDF wird gezeichnet …"><div class="spinner small"></div></div>
@@ -97,6 +107,7 @@
       </div>
     </div>
     <div id="layerPop" class="hidden"></div>
+    <div id="annotTip" class="hidden"></div>
     <div id="dropHint" class="hidden"><div>Datei hier ablegen</div></div>
     <div id="loading" class="hidden"><div class="spinner"></div><div id="loadingText">Lade …</div></div>
   </section>
@@ -159,6 +170,8 @@
           <tr><td>Maßstab</td><td>unten rechts eintragen (z. B. 50 für 1:50) oder „Kalibrieren“: zwei Punkte einer bekannten Strecke anklicken und die wahre Länge eingeben</td></tr>
           <tr><td>Fang</td><td>bei CAD-PDFs auf die Vektorlinien; bei Scans kein Fang</td></tr>
           <tr><td>Ebenen</td><td>PDF-Ebenen (falls vorhanden) wie bei DWG ein-/ausblenden</td></tr>
+          <tr><td>Inhalt</td><td>Reiter „Inhalt“ links: Kapitel/Lesezeichen anklicken springt zur Stelle</td></tr>
+          <tr><td>Anmerkungen</td><td>Kommentare aus Acrobat/Bluebeam stehen im Reiter „Inhalt“; Klick springt hin, Maus über der Anmerkung zeigt den Text</td></tr>
         </table>
         <h3>Navigation 3D (IFC)</h3>
         <table>
@@ -172,12 +185,15 @@
       <div>
         <h3>Messen &amp; Beschriften</h3>
         <table>
-          <tr><td>M</td><td>Strecke</td></tr>
+          <tr><td>M</td><td>Strecke: Anfang, Ende, dann Lage der Maßlinie anklicken (Enter/Rechtsklick = ohne Versatz)</td></tr>
           <tr><td>K</td><td>Kette (Teil- und Gesamtlängen)</td></tr>
           <tr><td>W</td><td>Winkel</td></tr>
           <tr><td>A</td><td>Fläche</td></tr>
           <tr><td>N</td><td>Notiz mit Pfeil</td></tr>
           <tr><td>R</td><td>Revisionswolke</td></tr>
+          <tr><td>Strg+Tab / Strg+Bild ↓↑</td><td>zwischen geöffneten Dateien (Tabs) wechseln</td></tr>
+          <tr><td>Alt+1 … 9</td><td>Tab 1 … 9</td></tr>
+          <tr><td>Strg+W, mittlere Maustaste auf Tab</td><td>Tab schließen</td></tr>
           <tr><td>Bild ↑ / Bild ↓</td><td>PDF: vorherige/nächste Seite</td></tr>
           <tr><td>E</td><td>Ebene finden (2D): Linie anklicken → Ebene ausblenden; Umschalt+Klick = sofort ausblenden</td></tr>
           <tr><td>Umschalt + Ziehen</td><td>Messung/Notiz/Wolke verschieben (vorher anklicken oder direkt darauf ziehen)</td></tr>
@@ -188,6 +204,7 @@
           <tr><td>Entf</td><td>gewählte Messung löschen</td></tr>
           <tr><td>Strg+Z / Strg+Y</td><td>Rückgängig / Wiederholen</td></tr>
           <tr><td>Strg+S</td><td>Messungen speichern</td></tr>
+          <tr><td>Strg+Umschalt+S</td><td>Als PDF speichern (PDF-Plan: Kopie mit euren Kommentaren; sonst Ansicht als PDF)</td></tr>
           <tr><td>Strg+Umschalt+C</td><td>Bild in Zwischenablage</td></tr>
         </table>
       </div>

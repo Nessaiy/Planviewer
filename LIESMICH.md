@@ -1,7 +1,7 @@
 # Planviewer
 
 Mit dem Planviewer kann man DWG/DXF- und PDF-Pläne (2D) sowie IFC-Modelle (3D) ansehen, messen und beschriften.
-Ingenieurbüro Kuhlmann GbR – Version 0.0.3
+Ingenieurbüro Kuhlmann GbR – Version 0.0.9
 
 ## Ohne Installation (empfohlen, keine Admin-Rechte)
 
@@ -31,7 +31,7 @@ Die Benutzereinstellungen (zuletzt geöffnete Dateien, Einheiten, Fensterpositio
 | Ebenen | **Ebene finden** (E): Linie/Text/Schraffur anklicken → Ebene anzeigen, ausblenden oder allein zeigen; Umschalt+Klick blendet sofort aus, Strg+Z blendet wieder ein | Geschosse, Bauteiltypen, einzelne Bauteile ausblenden/isolieren |
 | Navigation | Mausrad = Zoom, Ziehen = Verschieben | Ziehen = Drehen, rechte Taste = Verschieben, Doppelklick = Drehpunkt |
 | Fang | Endpunkt, Mitte, Zentrum, Schnittpunkt, Lot, Quadrant, Nächster | Ecke, Kantenmitte, Kante, Fläche |
-| Messen | Strecke (ΔX/ΔY), Kette, Winkel, Fläche | Strecke (ΔX/ΔY/ΔZ, Neigung), Kette, Winkel, Fläche |
+| Messen | Strecke mit 3 Klicks (Anfang, Ende, Lage der Maßlinie; Enter/Rechtsklick nach dem 2. Punkt = ohne Versatz) mit ΔX/ΔY, Kette, Winkel, Fläche | Strecke (ΔX/ΔY/ΔZ, Neigung), Kette, Winkel, Fläche |
 | Beschriften | Notiz mit Pfeil, Revisionswolke, Bemerkung zu jeder Messung | ebenso |
 | Verschieben | Messung anklicken, dann **Umschalt+Ziehen** oder **Umschalt+Pfeiltasten** (mit Strg größere Schritte). Bemaßungen werden parallel versetzt (mit Hilfslinien), bei Winkel/Fläche wandert die Beschriftung, Notiztext und Wolke werden verschoben | ebenso |
 | Info | – | Eigenschaften, Psets, Mengen, Geschosse, Bauteiltypen, Ausblenden/Isolieren |
@@ -43,7 +43,29 @@ Die Benutzereinstellungen (zuletzt geöffnete Dateien, Einheiten, Fensterpositio
   Ohne Maßstab werden die Werte als Papiermaß angezeigt, mit dem Zusatz „(Papier)“.
 - **Fang:** Bei PDFs aus CAD-Programmen rastet der Fang auf die Vektorlinien ein (Endpunkt, Mitte, Schnittpunkt, Lot). Gescannte Pläne haben keine Linien, dort misst man ohne Fang.
 - **Ebenen:** Enthält die PDF Ebenen, lassen sie sich wie bei DWG ein- und ausblenden, auch mit „Ebene finden“ (bei PDF nur über Linien, nicht über Texte).
-- **Mehrere Seiten:** Blättern geht oben rechts oder mit Bild↑/Bild↓. Jede Seite hat ihren eigenen Maßstab, und Messungen gehören immer zu ihrer Seite.
+- **Inhalt:** Der Reiter „Inhalt“ links zeigt die Kapitel bzw. Lesezeichen des PDF als aufklappbaren Baum, mit Seitenbezeichnung. Ein Klick springt zur Seite bzw. Stelle, das aktuelle Kapitel ist markiert. PDFs ohne Kapitel bekommen eine Seitenliste. Externe Links in Lesezeichen werden nicht geöffnet.
+- **Anmerkungen:** Kommentare aus Acrobat, Bluebeam usw. (Notizen, Textfelder, Wolken/Rechtecke, Linien, Markierungen, Stempel, Freihand) stehen ebenfalls im Reiter „Inhalt“, mit Seite, Verfasser, Datum und Text. Antworten und Status („Angenommen“ usw.) erscheinen eingerückt darunter.
+  - Ein Klick springt zur Anmerkung und hebt sie kurz orange hervor. Fährt man im Plan mit der Maus über eine Anmerkung, erscheint ihr Text.
+  - Filter „nur diese Seite“, Suche nach Text oder Verfasser, „kopieren“ als Tabelle (z. B. als Rückfrageliste in Excel/Word).
+  - „im Plan anzeigen“ blendet die Anmerkungen aus, wenn sie Planinhalte verdecken.
+  - Die Anmerkungen werden nur gelesen, nicht verändert. Eigene Notizen und Wolken macht man wie bisher mit den Planviewer-Werkzeugen.
+- **Mehrere Seiten:** Blättern geht oben rechts mit ◀ ▶, über die Seitenzahl (eintippen + Enter) oder mit Bild↑/Bild↓. Jede Seite hat ihren eigenen Maßstab, und Messungen gehören immer zu ihrer Seite.
+
+### Mehrere Dateien (Tabs)
+
+- Unter der Werkzeugleiste steht eine **Tableiste**, jede geöffnete Datei hat einen eigenen Tab. Man kann DWG, DXF, PDF und IFC beliebig mischen.
+- Im Öffnen-Dialog lassen sich **mehrere Dateien auf einmal** wählen, auch per Ziehen & Ablegen. „Mit Planviewer öffnen“ aus dem Explorer hängt die Datei als neuen Tab an das laufende Fenster an.
+- Jeder Tab behält seine Ansicht, Ebenen, Messungen, Maßstäbe, Seite und Rückgängig-Liste. Ein ● im Tab zeigt ungespeicherte Änderungen. Beim Schließen eines Tabs oder des Fensters fragt der Planviewer nach.
+- Tastenkürzel: Strg+Tab bzw. Strg+Bild↓/↑ wechselt den Tab, Alt+1…9 springt direkt zu einem Tab, Strg+W (oder mittlere Maustaste auf dem Tab) schließt.
+- Ist eine Datei schon offen, wird beim erneuten Öffnen nur zu ihrem Tab gewechselt.
+
+### Als PDF speichern (Strg+Umschalt+S)
+
+- **Bei PDF-Plänen** entsteht eine **Kopie** des Plans, z. B. „Grundriss EG - Anmerkungen.pdf“. Darin stehen eure Strecken, Ketten, Winkel, Flächen, Notizen und Wolken als **echte PDF-Kommentare**, so wie sie im Planviewer aussehen (Farbe, Lage, verschobene Maßlinien).
+  - In Acrobat, Bluebeam, Edge usw. erscheinen sie in der Kommentarliste mit Verfasser (Windows-Benutzername), Datum und Text. Der Empfänger kann darauf antworten oder sie abhaken.
+  - Das **Original wird nie überschrieben**. Wer es im Speichern-Dialog trotzdem auswählt, bekommt eine Meldung.
+  - Geschützte (verschlüsselte) PDFs lassen sich nicht ergänzen. Dann kommt ein Hinweis.
+- **Bei DWG/DXF/IFC** wird die aktuelle Ansicht samt Messungen als A3-PDF gespeichert.
 
 Mit Strg+S werden die Messungen **und die ausgeblendeten Ebenen** (3D: ausgeblendete Geschosse, Typen und Bauteile; PDF: zusätzlich die Maßstäbe und die zuletzt gezeigte Seite) neben der Plandatei als `<Dateiname>.planviewer.json` gespeichert. Beim nächsten Öffnen wird beides automatisch wiederhergestellt.
 Die Ansicht samt Messungen lässt sich als Bild in die Zwischenablage kopieren (für Word oder E-Mail) oder als PNG speichern. Die Messliste kann als Tabelle für Excel kopiert werden.
@@ -83,6 +105,7 @@ src/app.js          Oberfläche, Werkzeuge, Panels
 src/cad2d.js        DWG/DXF → 2D-Szene (Linien, Bögen, Texte, Schraffuren, Blöcke, Fangpunkte)
 src/viewer2d.js     2D-Darstellung (Canvas) und Objektfang
 src/viewerpdf.js    PDF-Darstellung (pdf.js), Vektorlinien für Fang, PDF-Ebenen
+src/pdfexport.js    PDF-Export: Messungen als PDF-Kommentare (pdf-lib), Ansicht als PDF
 src/viewer3d.js     3D-Darstellung (three.js), IFC-Geometrie, Kanten, Fang, Schnitt
 src/ifcinfo.js      IFC-Struktur und Eigenschaften
 src/annotations.js  Messen und Beschriften (gemeinsam für 2D/3D)
@@ -92,7 +115,21 @@ build_exe.bat       baut dist\Planviewer\Planviewer.exe
 tools/              Hilfsskripte für den Bau (EXE-Symbol/Version, Ordner fertigstellen)
 ```
 
+## Sicherheit und Datenschutz
+
+- **Keine Netzwerkverbindungen im Betrieb.** Planviewer hat keine Update-Funktion, keine Telemetrie und keine Absturzberichte. Die Oberfläche lädt keine Inhalte aus dem Internet. Eine Content-Security-Policy blockiert zusätzlich jeden Netzwerkzugriff aus der Oberfläche, auch durch die Bibliotheken. Links in PDFs werden nicht geöffnet, JavaScript in PDFs wird nicht ausgeführt, externe Referenzen in DWG und IFC werden nicht nachgeladen.
+- **Abgeschottete Oberfläche:** Electron-Sandbox, contextIsolation, kein Node.js in der Oberfläche, keine neuen Fenster, keine Navigation weg von der eigenen Seite.
+- **Dateizugriff nur über den Hauptprozess, und nur eingeschränkt:**
+  - Lesen ist nur für .dwg/.dxf/.ifc/.pdf erlaubt.
+  - Messungen werden nur neben Dateien gespeichert, die im selben Fenster geöffnet wurden.
+  - Bilder und PDFs werden nur dorthin gespeichert, wo der Benutzer es im Speichern-Dialog auswählt. Geöffnete Originale werden dabei nie überschrieben.
+- **Was lokal gespeichert wird:**
+  - `%APPDATA%\Planviewer`: Einstellungen, Liste der zuletzt geöffneten Dateien und der übliche Chromium-Zwischenspeicher
+  - neben den Plänen die `*.planviewer.json` mit den Messungen
+- **Registry:** Einträge gibt es nur über die Dateizuordnungs-Skripte bzw. den Installer, und zwar nur für „Öffnen mit“ und das Kontextmenü. Kein Autostart, keine Dienste.
+- **Internet nur beim Bauen:** npm lädt die Bibliotheken aus der npm-Registry, electron-builder lädt Electron von GitHub. Die Versionen sind in `package.json`/`package-lock.json` fest vorgegeben.
+
 ## Lizenzen
 
-Planviewer nutzt LibreDWG (GPL-3.0), web-ifc (MPL-2.0), pdf.js (Apache-2.0), three.js (MIT), three-mesh-bvh (MIT) und Electron (MIT).
+Planviewer nutzt LibreDWG (GPL-3.0), web-ifc (MPL-2.0), pdf.js (Apache-2.0), pdf-lib (MIT), three.js (MIT), three-mesh-bvh (MIT) und Electron (MIT).
 Wegen LibreDWG steht das Gesamtprogramm unter GPL-3.0. Für die Nutzung im Büro spielt das keine Rolle. Wer das Programm an Dritte weitergibt, muss ihnen auch den Quellcode zugänglich machen.

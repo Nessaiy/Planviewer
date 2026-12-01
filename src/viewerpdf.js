@@ -138,6 +138,12 @@ export class ViewerPdf extends Viewer2D {
     };
   }
 
+  // PDF-Rechteck (Benutzerraum) der aktuellen Seite → Weltkoordinaten
+  rectToWorld(r) {
+    const a = this.vp1.convertToViewportPoint(r[0], r[1]), b = this.vp1.convertToViewportPoint(r[2], r[3]);
+    return { x0: Math.min(a[0], b[0]), x1: Math.max(a[0], b[0]), y0: -Math.max(a[1], b[1]), y1: -Math.min(a[1], b[1]) };
+  }
+
   // Text der Seite (z. B. für Maßstab im Plankopf)
   async pageText() {
     try { const tc = await this.page.getTextContent(); return tc.items.map(i => i.str).join(' '); } catch { return ''; }
@@ -185,7 +191,7 @@ export class ViewerPdf extends Viewer2D {
   changed() { this.draw(); this.onChange(); }
   draw() { this._draw(); this.lastDrawMs = 0; }
 
-  renderKey() { const v = this.view; return [v.cx.toFixed(3), v.cy.toFixed(3), v.z.toPrecision(8), this.W, this.H, this.dpr, this.syncLayers(), this.pageNo].join('|'); }
+  renderKey() { const v = this.view; return [v.cx.toFixed(3), v.cy.toFixed(3), v.z.toPrecision(8), this.W, this.H, this.dpr, this.syncLayers(), this.pageNo, this.showAnnots !== false].join('|'); }
 
   scheduleRender() {
     clearTimeout(this._rt);
@@ -200,7 +206,7 @@ export class ViewerPdf extends Viewer2D {
     c.width = Math.max(1, Math.round(W * dpr)); c.height = Math.max(1, Math.round(H * dpr));
     const viewport = this.page.getViewport({ scale: v.z * dpr });
     const transform = [1, 0, 0, 1, (W / 2 - v.cx * v.z) * dpr, (H / 2 + v.cy * v.z) * dpr];
-    const task = this.page.render({ canvas: c, canvasContext: c.getContext('2d'), viewport, transform, optionalContentConfigPromise: Promise.resolve(this.ocConfig), annotationMode: pdfjs.AnnotationMode.ENABLE });
+    const task = this.page.render({ canvas: c, canvasContext: c.getContext('2d'), viewport, transform, optionalContentConfigPromise: Promise.resolve(this.ocConfig), annotationMode: this.showAnnots === false ? pdfjs.AnnotationMode.DISABLE : pdfjs.AnnotationMode.ENABLE });
     this.renderTask = task;
     if (this.busy) this.busy(true);
     try { await task.promise; }

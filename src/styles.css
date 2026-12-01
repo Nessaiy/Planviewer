@@ -43,7 +43,7 @@ select { background: #2a2f37; border: 1px solid #3a404a; border-radius: 5px; hei
 main { position: absolute; top: 46px; bottom: 26px; left: 0; right: 0; display: flex; }
 #side { width: 290px; min-width: 290px; background: var(--side); border-right: 1px solid #111; display: flex; flex-direction: column; }
 .tabs { display: flex; border-bottom: 1px solid var(--line); }
-.tab { flex: 1; height: 34px; background: transparent; border: 0; border-bottom: 2px solid transparent; cursor: pointer; color: var(--dim); }
+.tab { flex: 1 1 auto; white-space: nowrap; padding: 0 6px; font-size: 12.5px; height: 34px; background: transparent; border: 0; border-bottom: 2px solid transparent; cursor: pointer; color: var(--dim); }
 .tab.active { color: #fff; border-bottom-color: var(--acc); }
 .badge { display: inline-block; min-width: 18px; padding: 0 5px; border-radius: 9px; background: var(--side3); color: var(--txt); font-size: 11px; }
 .tabpage { display: none; flex: 1; overflow: auto; }
@@ -178,7 +178,11 @@ main { position: absolute; top: 46px; bottom: 26px; left: 0; right: 0; display: 
 #pdfCtl button { height: 26px; width: 28px; border: 0; background: transparent; border-radius: 4px; cursor: pointer; }
 #pdfCtl button:hover:not(:disabled) { background: #343a44; }
 #pdfCtl button:disabled { opacity: .3; cursor: default; }
-#pdfCtl span { font-size: 12px; min-width: 86px; text-align: center; }
+#pdfCtl span { font-size: 12px; }
+#pdfCtl .pl { margin: 0 2px 0 4px; color: var(--dim); }
+#pdfCtl #pdfPageCount { margin-right: 4px; min-width: 30px; }
+#pdfCtl input { width: 44px; height: 22px; border-radius: 4px; border: 1px solid #3a404a; background: #2a2f37; text-align: center; font-size: 12px; user-select: text; -moz-appearance: textfield; }
+#pdfCtl input::-webkit-inner-spin-button { -webkit-appearance: none; }
 #pdfBusy { position: absolute; left: 12px; bottom: 12px; z-index: 5; }
 .spinner.small { width: 18px; height: 18px; border-width: 3px; }
 #pdfScaleWrap { display: inline-flex; align-items: center; gap: 6px; }
@@ -186,3 +190,56 @@ main { position: absolute; top: 46px; bottom: 26px; left: 0; right: 0; display: 
 #pdfScaleWrap.warn label { color: #ffb35a; }
 #pdfScaleWrap.warn input { border-color: #ff8a1a; }
 #status .sbtn { height: 20px; font-size: 11.5px; padding: 0 6px; }
+
+/* Tabs */
+#tabbar { position: absolute; top: 46px; left: 0; right: 0; height: 32px; display: flex; align-items: flex-end; gap: 4px; padding: 0 6px; background: #15181c; border-bottom: 1px solid #000; }
+body.has-tabs main { top: 78px; }
+#tabs { display: flex; gap: 2px; overflow-x: auto; overflow-y: hidden; min-width: 0; flex: 0 1 auto; scrollbar-width: none; }
+#tabs::-webkit-scrollbar { height: 0; }
+.dtab { display: flex; align-items: center; gap: 6px; height: 28px; padding: 0 6px 0 8px; max-width: 260px; min-width: 120px; border-radius: 6px 6px 0 0; background: #22262d; color: var(--dim); cursor: pointer; border-top: 2px solid transparent; flex: none; }
+.dtab:hover { background: #2a2f37; color: var(--txt); }
+.dtab.active { background: var(--side); color: #fff; border-top-color: var(--acc); }
+.dtab .tn { flex: 1; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: 12.5px; }
+.dtab .ext { font-size: 9.5px; font-weight: 700; padding: 1px 4px; border-radius: 3px; color: #111; background: #9aa3ae; letter-spacing: .03em; }
+.dtab .ext-dwg, .dtab .ext-dxf { background: #e8b04a; }
+.dtab .ext-pdf { background: #ef6a5b; }
+.dtab .ext-ifc { background: #5fb3f0; }
+.dtab .dot { color: var(--acc2); font-size: 10px; }
+.dtab .tx { width: 18px; height: 18px; border: 0; border-radius: 4px; background: transparent; color: var(--dim); cursor: pointer; font-size: 14px; line-height: 1; padding: 0; }
+.dtab .tx:hover { background: #454c57; color: #fff; }
+#tabAdd { height: 24px; width: 26px; margin-bottom: 2px; border: 0; border-radius: 5px; background: transparent; color: var(--dim); font-size: 18px; cursor: pointer; flex: none; }
+#tabAdd:hover { background: #2a2f37; color: #fff; }
+.spinner.tiny { width: 11px; height: 11px; border-width: 2px; }
+.docHost { position: absolute; inset: 0; }
+.docHost canvas { position: absolute; inset: 0; display: block; }
+
+/* PDF-Inhalt */
+#tocPanel { padding: 4px 0 10px; }
+.toc-row { display: flex; align-items: center; gap: 4px; padding: 4px 8px 4px calc(6px + var(--lvl, 0) * 14px); cursor: pointer; border-left: 3px solid transparent; }
+.toc-row:hover { background: var(--side2); }
+.toc-row.here { border-left-color: var(--acc); background: #2d2a26; }
+.toc-row .tg { width: 14px; flex: none; color: var(--dim); font-size: 10px; text-align: center; }
+.toc-row .tt { flex: 1; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.toc-row .tp { color: var(--dim); font-size: 11px; flex: none; }
+.toc-row.bold .tt { font-weight: 600; }
+.toc-kids.closed { display: none; }
+
+/* PDF-Anmerkungen */
+.an-tools { display: flex; gap: 4px; padding: 0 8px 4px; }
+.an-tools select { flex: none; }
+.an-tools input { flex: 1; min-width: 0; height: 26px; border-radius: 5px; border: 1px solid #3d434d; background: #1d2127; padding: 0 6px; user-select: text; }
+.an-show { display: flex; gap: 6px; align-items: center; padding: 2px 8px 6px; font-size: 12px; color: var(--dim); }
+.an-show input { accent-color: var(--acc); }
+.an-list { padding-bottom: 6px; border-bottom: 1px solid var(--line); margin-bottom: 4px; }
+.an-row { margin: 4px 8px; padding: 5px 8px; border-radius: 6px; background: var(--side2); cursor: pointer; }
+.an-row:hover { background: #343a44; }
+.an-row.reply { margin-left: 24px; background: #262a31; }
+.an-top { display: flex; align-items: center; gap: 6px; font-size: 11.5px; color: var(--dim); }
+.an-type { flex: 1; color: var(--txt); font-weight: 600; }
+.an-dot { width: 9px; height: 9px; border-radius: 50%; flex: none; display: inline-block; border: 1px solid #0006; }
+.an-text { margin-top: 3px; font-size: 12.5px; white-space: pre-wrap; overflow: hidden; display: -webkit-box; -webkit-line-clamp: 3; -webkit-box-orient: vertical; }
+.an-meta { margin-top: 2px; font-size: 11px; color: var(--dim); }
+#annotTip { position: absolute; z-index: 24; max-width: 360px; background: #fffbe6; color: #222; border: 1px solid #d9c87a; border-radius: 6px; box-shadow: 0 6px 18px rgba(0,0,0,.35); padding: 6px 9px; font-size: 12.5px; pointer-events: none; }
+#annotTip .at-h { display: flex; align-items: center; gap: 6px; font-size: 11.5px; color: #555; margin-bottom: 3px; }
+#annotTip .at-t { white-space: pre-wrap; }
+#annotTip .at-r { margin-top: 4px; padding-top: 4px; border-top: 1px solid #e8dca0; font-size: 12px; }

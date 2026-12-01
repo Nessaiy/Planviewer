@@ -2,7 +2,7 @@
 export const TOOL_INFO = {
   select: { name: 'Auswählen', hint: 'Ziehen = Ansicht verschieben/drehen · Messung anklicken = auswählen · Umschalt+Ziehen oder Umschalt+Pfeiltasten = Messung verschieben · Entf = löschen' },
   layer: { name: 'Ebene finden', hint: ['Ebene finden: Linie, Text oder Schraffur anklicken · Umschalt+Klick = Ebene sofort ausblenden · Strg+Z = wieder einblenden'] },
-  dist: { name: 'Strecke', hint: ['Strecke: ersten Punkt anklicken', 'Strecke: zweiten Punkt anklicken (Umschalt = orthogonal)'] },
+  dist: { name: 'Strecke', hint: ['Strecke: Anfangspunkt anklicken', 'Strecke: Endpunkt anklicken (Umschalt = orthogonal)', 'Strecke: Lage der Maßlinie anklicken · Enter/Rechtsklick = Maßlinie direkt auf den Punkten'] },
   chain: { name: 'Kette', hint: ['Kette: ersten Punkt anklicken', 'Kette: weitere Punkte anklicken · Doppelklick/Enter/Rechtsklick = fertig'] },
   angle: { name: 'Winkel', hint: ['Winkel: Scheitelpunkt anklicken', 'Winkel: Punkt auf dem 1. Schenkel anklicken', 'Winkel: Punkt auf dem 2. Schenkel anklicken'] },
   calib: { name: 'Kalibrieren', hint: ['Kalibrieren: Anfang einer bekannten Strecke anklicken (z. B. eine Bemaßung im Plan)', 'Kalibrieren: Ende der bekannten Strecke anklicken'] },
@@ -11,7 +11,7 @@ export const TOOL_INFO = {
   cloud: { name: 'Wolke', hint: ['Wolke: erste Ecke anklicken', 'Wolke: gegenüberliegende Ecke anklicken'] }
 };
 
-const NEED = { dist: 2, angle: 3, note: 2, cloud: 2, calib: 2 };
+const NEED = { dist: 3, angle: 3, note: 2, cloud: 2, calib: 2 };
 let idSeq = Date.now() % 100000;
 
 export function sub(a, b) { return { x: a.x - b.x, y: a.y - b.y, z: (a.z || 0) - (b.z || 0) }; }
@@ -54,7 +54,7 @@ export class Annotations {
     this.redoStack = [];
   }
 
-  setTool(t) { this.tool = t; this.pending = []; this.host.redraw(); }
+  setTool(t) { this.tool = t; this.pending = []; this.previewOff = null; this.host.redraw(); }
   hint() {
     const ti = TOOL_INFO[this.tool];
     if (this.tool === 'select') return ti.hint;
@@ -114,8 +114,26 @@ export class Annotations {
     return { x: q.x, y: q.y, z: p.z || 0 };
   }
 
+  // Versatz der Maßlinie senkrecht zur Messrichtung
+  perpOff(P, d) {
+    const o = { x: d.x, y: d.y, z: d.z || 0 };
+    const u = sub(P[1], P[0]); const l = len(u);
+    if (l > 0) { const k = (o.x * u.x + o.y * u.y + o.z * (u.z || 0)) / (l * l); o.x -= k * u.x; o.y -= k * u.y; o.z -= k * (u.z || 0); }
+    return o;
+  }
+  // dritter Klick bei „Strecke“: Lage der Maßlinie (d = Versatz in Weltkoordinaten)
+  async placeDim(d) {
+    if (this.tool !== 'dist' || this.pending.length < 2) return;
+    const P = this.pending.slice(0, 2); this.pending = []; this.previewOff = null;
+    const off = d ? this.perpOff(P, d) : null;
+    const a = { type: 'dist', pts: P, text: '', color: this.host.color() };
+    if (off && len(off) > 0) a.off = off;
+    this.add(a);
+  }
+
   async click(p, shift) {
     if (this.tool === 'select' || this.tool === 'layer' || !p) return;
+    if (this.tool === 'dist' && this.pending.length >= 2) return; // Lage wird über placeDim gesetzt
     p = this.constrain(p, shift);
     this.pending.push({ x: p.x, y: p.y, z: p.z || 0 });
     const need = NEED[this.tool];
@@ -129,7 +147,7 @@ export class Annotations {
     if (t === 'calib' && P.length >= 2) { this.pending = []; this.host.redraw(); await this.host.calibrate(P[0], P[1]); return; }
     if (t === 'area' && P.length >= 3) { this.pending = []; this.add({ type: 'area', pts: P, text: '', color }); }
     else if (t === 'chain' && P.length >= 2) { this.pending = []; this.add({ type: 'chain', pts: P, text: '', color }); }
-    else if (t === 'dist' && P.length >= 2) { this.pending = []; this.add({ type: 'dist', pts: P.slice(0, 2), text: '', color }); }
+    else if (t === 'dist' && P.length >= 2) { this.previewOff = null; await this.placeDim(null); }
     else if (t === 'angle' && P.length >= 3) { this.pending = []; this.add({ type: 'angle', pts: P.slice(0, 3), text: '', color }); }
     else if (t === 'note' && P.length >= 2) {
       this.pending = [];
@@ -146,7 +164,7 @@ export class Annotations {
     } else { this.host.redraw(); }
   }
 
-  cancel() { if (this.pending.length) { this.pending = []; this.host.redraw(); return true; } return false; }
+  cancel() { this.previewOff = null; if (this.pending.length) { this.pending = []; this.host.redraw(); return true; } return false; }
 
   // ---------- Werte ----------
   value(a) {
@@ -199,9 +217,11 @@ export class Annotations {
     // Vorschau
     if (this.tool !== 'select' && this.pending.length) {
       const P = this.pending.slice();
-      if (this.hover) P.push(this.hover);
+      const dimStep = this.tool === 'dist' && P.length >= 2;
+      if (this.hover && !dimStep) P.push(this.hover);
       const color = this.host.color();
       const tmp = { type: this.tool, pts: P, text: '', color, preview: true };
+      if (dimStep && this.previewOff) tmp.off = this.perpOff(P, this.previewOff);
       if (this.tool === 'note') tmp.text = '…';
       if (this.tool === 'angle' && P.length < 3) tmp.type = 'polyline';
       if (this.tool === 'calib') tmp.type = 'dist';

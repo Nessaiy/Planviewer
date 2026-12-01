@@ -5,6 +5,7 @@ import { buildScene2D, FG } from './cad2d.js';
 import { Viewer2D, SNAP_NAMES } from './viewer2d.js';
 import { Viewer3D } from './viewer3d.js';
 import { openPdf, ViewerPdf, PT_TO_M } from './viewerpdf.js';
+import { exportPdfWithAnnotations, exportImagePdf } from './pdfexport.js';
 import { Annotations, TOOL_INFO, sub } from './annotations.js';
 import { spatialTree, elementInfo, TYPE_DE, HIDE_DEFAULT, decodeIfcString } from './ifcinfo.js';
 import { ICONS } from './icons.js';
@@ -13,7 +14,7 @@ const pv = window.pv || {
   // Fallback für Tests im Browser ohne Electron
   getInitial: async () => ({ recent: [], version: 'dev', settings: {} }), openDialog: async () => null, readFile: async () => ({ error: 'nicht verfügbar' }),
   pathForFile: () => null, saveAnnotations: async () => ({ ok: false }), loadAnnotationsDialog: async () => null, savePng: async () => ({ ok: false }),
-  copyImage: async () => true, copyText: async () => true, setDirty: () => {}, setTitle: (t) => { document.title = t; }, saveUi: () => {}, newWindow: () => {}, showInFolder: () => {}, closeNow: () => {}, onSaveBeforeClose: () => {}
+  copyImage: async () => true, copyText: async () => true, setDirty: () => {}, setTitle: (t) => { document.title = t; }, saveUi: () => {}, newWindow: () => {}, showInFolder: () => {}, closeNow: () => {}, onSaveBeforeClose: () => {}, onOpenFiles: () => {}, savePdf: async () => ({ ok: false })
 };
 window.__pvTest = {};
 
@@ -84,7 +85,12 @@ const ann = new Annotations({
 let measT = 0;
 function scheduleMeasList() { clearTimeout(measT); measT = setTimeout(renderMeasList, 250); }
 function layerChanged() { setDirty(true); }
-function setDirty(d) { state.dirty = d; pv.setDirty(d); updateTitle(); }
+function setDirty(d) {
+  state.dirty = d; if (cur) cur.dirty = d;
+  syncDirty(); updateTitle();
+  const t = cur && $(`#tabs .dtab[data-id="${cur.id}"]`);
+  if (t && !!t.querySelector('.dot') !== !!d) renderTabs();
+}
 function updateTitle() {
   const v = `Planviewer ${state.version}${BUILD ? ' (Build ' + BUILD + ')' : ''}`;
   pv.setTitle(state.file ? `${state.file.name}${state.dirty ? ' *' : ''} – ${v}` : v);
@@ -109,6 +115,7 @@ function paintOverlay(target) {
     state.viewer.drawLayerHighlight(ctx, state.hoverLayer, '#3dff7a');
     ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
   }
+  if (!target && state.flash) { drawFlash(ctx); ctx.setTransform(dpr, 0, 0, dpr, 0, 0); }
   ann.draw(ctx, W, H);
   if (!target && ann.tool !== 'select' && ann.tool !== 'layer' && state.hoverSnap) drawSnapMarker(ctx, state.hoverSnap);
 }
@@ -138,33 +145,134 @@ async function getIfcApi() {
 }
 
 async function openDialog() {
-  if (!(await confirmDiscard())) return;
-  const r = await pv.openDialog();
-  if (r) await loadPayload(r);
+  const paths = await pv.openDialog();
+  if (paths && paths.length) await openPaths(paths);
 }
-async function openPath(p) {
-  if (!(await confirmDiscard())) return;
-  setLoading(true, 'Lese Datei …'); await nextFrame();
-  const r = await pv.readFile(p);
-  await loadPayload(r);
+async function openPath(p) { await openPaths([p]); }
+let openQueue = Promise.resolve();
+function openPaths(paths) {
+  // nacheinander öffnen (auch wenn mehrere Aufrufe gleichzeitig kommen)
+  openQueue = openQueue.then(async () => {
+    for (const p of paths) {
+      const open = docs.find(d => d.file && d.file.path.toLowerCase() === String(p).toLowerCase());
+      if (open) { activate(open); continue; }
+      setLoading(true, 'Lese Datei …'); await nextFrame();
+      const r = await pv.readFile(p);
+      await loadPayload(r);
+    }
+  }).catch(e => console.error(e));
+  return openQueue;
 }
-async function confirmDiscard() {
-  if (!state.dirty) return true;
-  const r = await askChoice();
-  if (r === 'save') { await saveAnnotations(); return true; }
-  return r === 'discard';
-}
-function askChoice() {
+function askChoice(name) {
   return new Promise(res => {
-    $('#mTitle').textContent = 'Änderungen (Messungen/Ebenen) speichern?';
+    $('#mTitle').textContent = `Änderungen in „${name}“ (Messungen/Ebenen) speichern?`;
     const inp = $('#mInput'); inp.style.display = 'none';
     $('#modal').classList.remove('hidden');
     const ok = $('#mOk'), ca = $('#mCancel');
     const ot = ok.textContent, ct = ca.textContent;
     ok.textContent = 'Speichern'; ca.textContent = 'Verwerfen';
-    const done = (v) => { $('#modal').classList.add('hidden'); inp.style.display = ''; ok.textContent = ot; ca.textContent = ct; ok.onclick = ca.onclick = null; res(v); };
-    ok.onclick = () => done('save'); ca.onclick = () => done('discard');
+    const ab = document.createElement('button'); ab.textContent = 'Abbrechen'; ca.parentElement.insertBefore(ab, ca);
+    const done = (v) => { $('#modal').classList.add('hidden'); inp.style.display = ''; ok.textContent = ot; ca.textContent = ct; ok.onclick = ca.onclick = null; ab.remove(); res(v); };
+    ok.onclick = () => done('save'); ca.onclick = () => done('discard'); ab.onclick = () => done('cancel');
   });
+}
+
+// ---------- Dokumente / Tabs ----------
+const docs = [];
+let cur = null;
+let docSeq = 0;
+function newDoc(name, ext) {
+  const host = document.createElement('div'); host.className = 'docHost';
+  $('#viewHost').appendChild(host);
+  const d = { id: ++docSeq, name, ext, host, file: null, mode: null, viewer: null, ifc: null, pdf: null, drawUnit: 'mm', unitAuto: false, dirty: false,
+    ann: { list: [], undo: [], redoStack: [], selected: null }, layerUndo: [], loading: true };
+  docs.push(d);
+  return d;
+}
+function stash() {
+  if (!cur) return;
+  Object.assign(cur, { viewer: state.viewer, mode: state.mode, file: state.file, ifc: state.ifc, pdf: state.pdf, drawUnit: state.drawUnit, unitAuto: state.unitAuto, dirty: state.dirty,
+    ann: { list: ann.list, undo: ann.undo, redoStack: ann.redoStack, selected: ann.selected }, layerUndo: layerUndo.slice() });
+}
+function restore(d) {
+  cur = d;
+  Object.assign(state, { viewer: d ? d.viewer : null, mode: d ? d.mode : null, file: d ? d.file : null, ifc: d ? d.ifc : null, pdf: d ? d.pdf : null,
+    drawUnit: d ? d.drawUnit : 'mm', unitAuto: d ? d.unitAuto : false, dirty: d ? d.dirty : false, hoverSnap: null, hoverLayer: -1, popLayer: null });
+  ann.list = d ? d.ann.list : []; ann.undo = d ? d.ann.undo : []; ann.redoStack = d ? d.ann.redoStack : []; ann.selected = d ? d.ann.selected : null;
+  ann.pending = []; ann.hover = null;
+  layerUndo.length = 0; if (d) layerUndo.push(...d.layerUndo);
+}
+function activate(d) {
+  if (d === cur) { renderTabs(); return; }
+  stash(); restore(d);
+  for (const x of docs) x.host.style.display = x === d ? '' : 'none';
+  closeLayerPop();
+  applyDocUi();
+}
+// Oberfläche an das aktive Dokument anpassen
+function applyDocUi() {
+  const d = cur, v = state.viewer;
+  $('#annotTip').classList.add('hidden'); state.flash = null;
+  $('#stCoord').textContent = ''; $('#stLayer').textContent = ''; $('#stSnap').textContent = '';
+  $('#welcome').classList.toggle('hidden', docs.length > 0);
+  $('#props').classList.add('hidden');
+  $('#viewCtl').classList.toggle('hidden', !(v && v.kind === '3d'));
+  $('#lblDrawUnit').classList.toggle('hidden', !(v && v.kind === '2d' && !v.isPdf));
+  $('#drawUnit').value = state.drawUnit;
+  $('#bg').value = v && v.isPdf ? (state.ui.bgPdf || 'light') : state.ui.bg;
+  if (v && !d.loading) {
+    if (v.kind === '3d') { $('#tabLayers').textContent = 'Modell'; renderModelPanel(); if (v.selectedId != null) showProps(v.selectedId); }
+    else { $('#tabLayers').textContent = 'Ebenen'; renderLayerPanel(); }
+    v.resize();
+    $('#stFile').textContent = state.file ? `${state.file.name} · ${(state.file.size / 1048576).toLocaleString('de-DE', { maximumFractionDigits: 1 })} MB` : '';
+  } else { $('#layerPanel').innerHTML = ''; $('#stFile').textContent = ''; $('#stCoord').textContent = ''; $('#stLayer').textContent = ''; }
+  if (ann.tool === 'layer' && !(v && v.kind === '2d')) ann.setTool('select');
+  if (ann.tool === 'calib' && state.mode !== 'pdf') ann.setTool('select');
+  setToolButtons(); updateStatus();
+  updatePdfUi(); renderSnapMenu(); renderMeasList(); updateTitle(); renderTabs(); drawOverlay();
+}
+const EXT_LABEL = { '.dwg': 'DWG', '.dxf': 'DXF', '.pdf': 'PDF', '.ifc': 'IFC' };
+function renderTabs() {
+  const bar = $('#tabbar');
+  document.body.classList.toggle('has-tabs', docs.length > 0);
+  bar.classList.toggle('hidden', docs.length === 0);
+  if (cur) stash();
+  $('#tabs').innerHTML = docs.map(d => `<div class="dtab ${d === cur ? 'active' : ''}" data-id="${d.id}" title="${esc(d.file ? d.file.path : d.name)}${d.dirty ? '\nUngespeicherte Änderungen' : ''}\nMittlere Maustaste = schließen">
+      <span class="ext ext-${(EXT_LABEL[d.ext] || '').toLowerCase()}">${EXT_LABEL[d.ext] || '?'}</span>
+      <span class="tn">${esc(d.name)}</span>${d.loading ? '<span class="spinner tiny"></span>' : ''}
+      ${d.dirty ? '<span class="dot" title="Ungespeicherte Änderungen">●</span>' : ''}
+      <button class="tx" title="Schließen (Strg+W)">×</button></div>`).join('');
+  $$('#tabs .dtab').forEach(el => {
+    const d = docs.find(x => x.id === +el.dataset.id);
+    el.onmousedown = (e) => { if (e.button === 1) { e.preventDefault(); closeDoc(d); } };
+    el.onclick = (e) => { if (e.target.closest('.tx')) closeDoc(d); else activate(d); };
+  });
+  const a = $('#tabs .dtab.active'); if (a) a.scrollIntoView({ block: 'nearest', inline: 'nearest' });
+}
+async function closeDoc(d) {
+  if (!d) return false;
+  if (d === cur) stash();
+  if (d.loading) return false;
+  if (d.dirty) {
+    const r = await askChoice(d.name);
+    if (r === 'cancel') return false;
+    if (r === 'save') { activate(d); if (!(await saveAnnotations())) return false; stash(); }
+  }
+  const idx = docs.indexOf(d);
+  try { const v = d.viewer; if (v) { if (v.kind === '3d' || v.isPdf) v.dispose(); else v.canvas.remove(); } } catch (e) { console.warn(e); }
+  d.host.remove();
+  docs.splice(idx, 1);
+  if (d === cur) { restore(null); const next = docs[Math.min(idx, docs.length - 1)]; if (next) { cur = null; activate(next); } else applyDocUi(); }
+  else renderTabs();
+  syncDirty();
+  return true;
+}
+function anyDirty() { if (cur) stash(); return docs.some(d => d.dirty); }
+function syncDirty() { pv.setDirty(anyDirty()); }
+async function saveAllDirty() {
+  if (cur) stash();
+  for (const d of docs.filter(x => x.dirty)) { activate(d); if (!(await saveAnnotations())) return false; }
+  return true;
 }
 
 async function loadPayload(r) {
@@ -172,8 +280,12 @@ async function loadPayload(r) {
   if (r.error) { setLoading(false); toast('Datei konnte nicht gelesen werden: ' + r.error, true); return; }
   state.recent = r.recent || state.recent; renderRecent();
   const ext = r.ext;
+  const d = newDoc(r.name, ext);
+  stash(); restore(d);
+  for (const x of docs) x.host.style.display = x === d ? '' : 'none';
+  ann.setTool('select');
+  applyDocUi();
   setLoading(true, `Öffne ${r.name} …`); await nextFrame();
-  disposeViewer();
   try {
     if (ext === '.ifc') await load3D(r);
     else if (ext === '.pdf') await loadPdf(r);
@@ -183,10 +295,11 @@ async function loadPayload(r) {
     console.error(e);
     setLoading(false);
     toast(`„${r.name}“ konnte nicht geöffnet werden: ${e.message || e}`, true);
-    state.file = null; state.mode = null; updateTitle();
-    $('#welcome').classList.remove('hidden');
+    d.loading = false; d.dirty = false; state.dirty = false;
+    stash(); await closeDoc(d);
     return;
   }
+  d.loading = false;
   state.file = { path: r.path, name: r.name, ext, size: r.size };
   // gespeicherte Messungen
   const A = r.annotations;
@@ -196,11 +309,8 @@ async function loadPayload(r) {
   }
   if (A) await applyViewState(A);
   updatePdfUi();
-  ann.setTool('select'); setToolButtons();
   setDirty(false);
-  renderMeasList();
-  $('#welcome').classList.add('hidden');
-  $('#stFile').textContent = `${r.name} · ${(r.size / 1048576).toLocaleString('de-DE', { maximumFractionDigits: 1 })} MB`;
+  stash(); applyDocUi();
   setLoading(false);
   if (A && (ann.list.length || A.view2d || A.view3d)) {
     const parts = [];
@@ -246,18 +356,6 @@ function viewState() {
   return { view3d: { hiddenTypes: [...I.hiddenTypes], hiddenStoreys: [...I.hiddenStoreys], hiddenElements: [...v.hidden] } };
 }
 
-function disposeViewer() {
-  const v = state.viewer;
-  if (v) {
-    if (v.kind === '3d' || v.isPdf) v.dispose(); else v.canvas.remove();
-  }
-  state.viewer = null; state.mode = null; state.ifc = null; state.pdf = null;
-  layerUndo.length = 0; state.hoverLayer = -1; closeLayerPop();
-  $('#viewHost').innerHTML = '';
-  $('#props').classList.add('hidden');
-  $('#viewCtl').classList.add('hidden');
-  ann.hover = null; state.hoverSnap = null;
-}
 
 const measureCanvas = document.createElement('canvas').getContext('2d');
 function measureText(s, h) { measureCanvas.font = `${100}px Arial`; return measureCanvas.measureText(s).width * (h / 0.716) / 100; }
@@ -278,8 +376,8 @@ async function load2D(r) {
   state.mode = '2d';
   $('#bg').value = state.ui.bg;
   const canvas = document.createElement('canvas');
-  $('#viewHost').appendChild(canvas);
-  const v = new Viewer2D(canvas, () => drawOverlay());
+  cur.host.appendChild(canvas);
+  const v = new Viewer2D(canvas, () => { if (state.viewer === v) drawOverlay(); });
   v.bg = state.ui.bg;
   v.snapEnabled = state.ui.snap;
   if (state.ui.snapModes2d) Object.assign(v.snapModes, state.ui.snapModes2d);
@@ -305,16 +403,22 @@ async function loadPdf(r) {
   setLoading(true, 'Lese PDF …'); await nextFrame();
   const bytes = r.data instanceof Uint8Array ? r.data : new Uint8Array(r.data);
   const doc = await openPdf(bytes.slice());
+  const srcBytes = bytes;
   state.mode = 'pdf';
   const canvas = document.createElement('canvas');
-  $('#viewHost').appendChild(canvas);
-  const v = new ViewerPdf(canvas, () => drawOverlay());
+  cur.host.appendChild(canvas);
+  const v = new ViewerPdf(canvas, () => { if (state.viewer === v) drawOverlay(); });
   v.bg = state.ui.bgPdf || 'light';
   v.snapEnabled = state.ui.snap;
   if (state.ui.snapModes2d) Object.assign(v.snapModes, state.ui.snapModes2d);
-  v.busy = (on) => $('#pdfBusy').classList.toggle('hidden', !on);
+  v.busy = (on) => { if (state.viewer === v) $('#pdfBusy').classList.toggle('hidden', !on); };
   state.viewer = v;
-  state.pdf = { pages: doc.numPages, page: 1, scales: {} };
+  state.pdf = { pages: doc.numPages, page: 1, scales: {}, outline: null, labels: null, open: new Set(), src: srcBytes };
+  try { state.pdf.outline = await doc.getOutline(); } catch { state.pdf.outline = null; }
+  try { state.pdf.labels = await doc.getPageLabels(); } catch { state.pdf.labels = null; }
+  const P = state.pdf;
+  resolveOutline(doc, P);
+  loadPdfAnnots(doc, P);
   v.resize();
   await v.init(doc);
   setLoading(true, 'Lese Vektorlinien für den Fang …'); await nextFrame();
@@ -328,13 +432,226 @@ async function loadPdf(r) {
   // Maßstab aus dem Plankopf vorschlagen
   const txt = await v.pageText();
   const found = scalesInText(txt);
-  r.__scaleHint = found;
-  setTimeout(() => {
-    if (state.mode !== 'pdf' || pdfScaleOf(1)) return;
-    if (found.length === 1) { setPdfScale(found[0], false); toast(`Maßstab ${fmtScale(found[0])} aus dem Plan erkannt – bitte prüfen (unten rechts, oder Kalibrieren)`); }
-    else toast(found.length > 1 ? `Mehrere Maßstäbe im Plan (${found.map(fmtScale).join(', ')}) – bitte unten rechts wählen oder kalibrieren` : 'Bitte Maßstab unten rechts einstellen oder an einer bekannten Strecke kalibrieren – bis dahin werden Papiermaße angezeigt');
-  }, 700);
-  if (!v.scene.segs.length) setTimeout(() => toast('Diese Seite enthält keine Vektorlinien (gescannter Plan?) – Messen geht, aber ohne Fang.'), 4000);
+  const saved = r.annotations && r.annotations.viewPdf && r.annotations.viewPdf.scales && Object.keys(r.annotations.viewPdf.scales).length;
+  if (!saved) {
+    let msg;
+    if (found.length === 1) { setPdfScale(found[0], false, true); msg = `Maßstab ${fmtScale(found[0])} aus dem Plan erkannt – bitte prüfen (unten rechts, oder Kalibrieren)`; }
+    else msg = found.length > 1 ? `Mehrere Maßstäbe im Plan (${found.map(fmtScale).join(', ')}) – bitte unten rechts wählen oder kalibrieren` : 'Bitte Maßstab unten rechts einstellen oder an einer bekannten Strecke kalibrieren – bis dahin werden Papiermaße angezeigt';
+    setTimeout(() => { if (state.viewer === v) toast(msg); }, 700);
+  }
+  if (!v.scene.segs.length) setTimeout(() => { if (state.viewer === v) toast('Diese Seite enthält keine Vektorlinien (gescannter Plan?) – Messen geht, aber ohne Fang.'); }, 4000);
+}
+
+// ---------- PDF: Anmerkungen (Kommentare aus Acrobat, Bluebeam usw.) ----------
+const ANNOT_DE = { Text: 'Notiz', FreeText: 'Textfeld', Line: 'Linie', Square: 'Rechteck', Circle: 'Ellipse', Polygon: 'Polygon', PolyLine: 'Polylinie',
+  Highlight: 'Markierung', Underline: 'Unterstreichung', Squiggly: 'Wellenlinie', StrikeOut: 'Durchgestrichen', Stamp: 'Stempel', Caret: 'Einfügung',
+  Ink: 'Freihand', FileAttachment: 'Dateianhang', Sound: 'Ton', Redact: 'Schwärzung' };
+const ANNOT_SKIP = new Set(['Link', 'Widget', 'Popup']);
+function pdfDate(d) {
+  // PDF-Datum „D:JJJJMMTTHHmmSS+hh'mm'“ bzw. „…Z“ → lokale Zeit
+  const m = /^D?:?(\d{4})(\d{2})?(\d{2})?(\d{2})?(\d{2})?(\d{2})?([Zz+\-])?(\d{2})?'?(\d{2})?/.exec(String(d || ''));
+  if (!m) return '';
+  const [Y, M, D, h, mi, se] = [+m[1], +(m[2] || 1), +(m[3] || 1), +(m[4] || 0), +(m[5] || 0), +(m[6] || 0)];
+  if (!m[4]) return `${String(D).padStart(2, '0')}.${String(M).padStart(2, '0')}.${Y}`;
+  let t;
+  if (m[7]) { const sign = m[7] === '-' ? -1 : m[7] === '+' ? 1 : 0; t = new Date(Date.UTC(Y, M - 1, D, h, mi, se) - sign * ((+(m[8] || 0)) * 60 + (+(m[9] || 0))) * 60000); }
+  else t = new Date(Y, M - 1, D, h, mi, se);
+  return t.toLocaleString('de-DE', { day: '2-digit', month: '2-digit', year: 'numeric', hour: '2-digit', minute: '2-digit' });
+}
+async function loadPdfAnnots(doc, P) {
+  const list = [], byId = new Map();
+  for (let k = 1; k <= P.pages; k++) {
+    let an = [];
+    try { an = await (await doc.getPage(k)).getAnnotations({ intent: 'display' }); } catch { }
+    for (const a of an) {
+      if (ANNOT_SKIP.has(a.subtype)) continue;
+      const it = {
+        id: a.id, page: k, subtype: a.subtype, type: ANNOT_DE[a.subtype] || a.subtype,
+        text: ((a.contentsObj && a.contentsObj.str) || (a.textContent && a.textContent.join(' ')) || '').trim(),
+        author: ((a.titleObj && a.titleObj.str) || '').trim(), date: pdfDate(a.modificationDate || a.creationDate),
+        color: a.color ? `rgb(${a.color[0]},${a.color[1]},${a.color[2]})` : '#9aa3ae', rect: a.rect,
+        inReplyTo: a.inReplyTo || null, state: a.state || null, replies: []
+      };
+      if (a.subtype === 'Stamp' && !it.text) it.text = a.name || '';
+      list.push(it); byId.set(it.id, it);
+    }
+    if (state.pdf !== P && !docs.some(d => d.pdf === P)) return; // Tab wurde inzwischen geschlossen
+  }
+  // Antworten (auch Status wie „Angenommen“) unter die Ausgangsanmerkung hängen
+  const top = [];
+  for (const it of list) { const parent = it.inReplyTo && byId.get(it.inReplyTo); if (parent) parent.replies.push(it); else top.push(it); }
+  P.annots = top; P.annotCount = list.length;
+  if (state.pdf === P) renderToc();
+}
+function renderAnnotSec() {
+  const P = state.pdf, sec = $('#annotSec'); if (!sec || !P) return;
+  if (!P.annots) { sec.innerHTML = `<div class="sec">Anmerkungen</div><div class="opts small">werden gelesen …</div>`; return; }
+  if (!P.annots.length) { sec.innerHTML = `<div class="sec">Anmerkungen</div><div class="opts small">Dieses PDF enthält keine Anmerkungen.</div>`; return; }
+  const filt = P.annotFilter || 'all', q = (P.annotQuery || '').toLowerCase();
+  const match = (it) => !q || [it.text, it.author, it.type].some(x => (x || '').toLowerCase().includes(q)) || it.replies.some(match);
+  const shown = P.annots.filter(it => (filt === 'all' || it.page === P.page) && match(it));
+  const row = (it, reply) => `<div class="an-row ${reply ? 'reply' : ''}" data-id="${esc(it.id)}" title="Klick = zur Anmerkung springen">
+      <div class="an-top"><span class="an-dot" style="background:${it.color}"></span><span class="an-type">${esc(reply && it.state ? 'Status: ' + it.state : it.type)}</span>
+      <span class="an-pg">S. ${esc(pageLabel(P, it.page))}</span></div>
+      ${it.text ? `<div class="an-text">${esc(it.text)}</div>` : ''}
+      <div class="an-meta">${esc(it.author || '–')}${it.date ? ' · ' + esc(it.date) : ''}</div></div>`;
+  sec.innerHTML = `<div class="sec"><span class="grow">Anmerkungen (${P.annotCount})</span>
+      <button class="sbtn" id="anCopy" title="Alle Anmerkungen als Tabelle kopieren (für Excel/Word, z. B. als Rückfrageliste)">kopieren</button></div>
+    <div class="an-tools">
+      <select id="anFilter" title="Welche Anmerkungen anzeigen"><option value="all">alle Seiten</option><option value="page">nur diese Seite</option></select>
+      <input id="anSearch" placeholder="suchen …" value="${esc(P.annotQuery || '')}" title="In Text, Verfasser und Art suchen">
+    </div>
+    <label class="an-show" title="Anmerkungen im Plan ein-/ausblenden (z. B. wenn sie Planinhalte verdecken)"><input type="checkbox" id="anShow" ${state.viewer.showAnnots === false ? '' : 'checked'}> im Plan anzeigen</label>
+    <div class="an-list">${shown.map(it => row(it, false) + it.replies.map(r => row(r, true)).join('')).join('') || '<div class="opts small">keine Treffer</div>'}</div>`;
+  $('#anFilter').value = filt;
+  $('#anFilter').onchange = (e) => { P.annotFilter = e.target.value; renderAnnotSec(); };
+  $('#anSearch').oninput = (e) => { P.annotQuery = e.target.value; const pos = e.target.selectionStart; renderAnnotSec(); const i = $('#anSearch'); i.focus(); i.setSelectionRange(pos, pos); };
+  $('#anSearch').onkeydown = (e) => e.stopPropagation();
+  $('#anShow').onchange = (e) => { state.viewer.showAnnots = e.target.checked; state.viewer.draw(); };
+  $('#anCopy').onclick = () => {
+    const lines = ['Seite\tArt\tVerfasser\tDatum\tText'];
+    const add = (it, pre) => lines.push([pageLabel(P, it.page), pre + (it.state ? 'Status: ' + it.state : it.type), it.author, it.date, it.text.replace(/\s+/g, ' ')].join('\t'));
+    for (const it of P.annots) { add(it, ''); it.replies.forEach(r => add(r, '↳ ')); }
+    pv.copyText(lines.join('\n')); toast(`${P.annotCount} Anmerkungen als Tabelle kopiert`);
+  };
+  const all = new Map(); P.annots.forEach(it => { all.set(it.id, it); it.replies.forEach(r => all.set(r.id, r)); });
+  sec.querySelectorAll('.an-row').forEach(r => r.onclick = () => { const it = all.get(r.dataset.id); if (it) jumpToAnnot(it); });
+}
+async function jumpToAnnot(it) {
+  await goPage(it.page);
+  const v = state.viewer; if (!v || !v.isPdf) return;
+  const w = v.rectToWorld(it.rect);
+  const min = 400; // Umgebung von ca. 14 cm Papier mit anzeigen
+  const cx = (w.x0 + w.x1) / 2, cy = (w.y0 + w.y1) / 2;
+  const hw = Math.max((w.x1 - w.x0) / 2, min / 2), hh = Math.max((w.y1 - w.y0) / 2, min / 2);
+  v.fitPoints([{ x: cx - hw, y: cy - hh }, { x: cx + hw, y: cy + hh }]);
+  state.flash = { v, page: it.page, w, t0: performance.now() };
+  flashLoop();
+}
+function flashLoop() { drawOverlay(); if (state.flash && performance.now() - state.flash.t0 < 2600) requestAnimationFrame(flashLoop); else { state.flash = null; drawOverlay(); } }
+function drawFlash(ctx) {
+  const f = state.flash; if (!f || f.v !== state.viewer || state.pdf.page !== f.page) return;
+  const t = (performance.now() - f.t0) / 2600;
+  const a = f.v.project({ x: f.w.x0, y: f.w.y1 }), b = f.v.project({ x: f.w.x1, y: f.w.y0 });
+  const pad = 6 + 4 * Math.sin(t * Math.PI * 6);
+  ctx.save(); ctx.strokeStyle = '#ff7a1a'; ctx.lineWidth = 3; ctx.globalAlpha = Math.max(0, 1 - t * t);
+  ctx.shadowColor = '#ff7a1a'; ctx.shadowBlur = 10;
+  ctx.strokeRect(a.x - pad, a.y - pad, b.x - a.x + 2 * pad, b.y - a.y + 2 * pad);
+  ctx.restore();
+}
+function annotAt(pos) {
+  const v = state.viewer, P = state.pdf; if (!v || !v.isPdf || !P || !P.annots || v.showAnnots === false) return null;
+  const p = v.unproject(pos.x, pos.y), tol = 4 / v.view.z;
+  let best = null, area = Infinity;
+  const check = (it) => {
+    if (it.page !== P.page) return;
+    const w = v.rectToWorld(it.rect);
+    if (p.x >= w.x0 - tol && p.x <= w.x1 + tol && p.y >= w.y0 - tol && p.y <= w.y1 + tol) { const ar = (w.x1 - w.x0) * (w.y1 - w.y0); if (ar < area) { area = ar; best = it; } }
+  };
+  P.annots.forEach(check);
+  return best;
+}
+function showAnnotTip(it, pos) {
+  const tip = $('#annotTip');
+  if (!it || (!it.text && !it.replies.length)) { tip.classList.add('hidden'); return; }
+  tip.innerHTML = `<div class="at-h"><span class="an-dot" style="background:${it.color}"></span>${esc(it.type)} · ${esc(it.author || '–')}${it.date ? ' · ' + esc(it.date) : ''}</div>${it.text ? `<div class="at-t">${esc(it.text)}</div>` : ''}` +
+    it.replies.map(r => `<div class="at-r"><b>${esc(r.author || '–')}</b>${r.state ? ' (' + esc(r.state) + ')' : ''}: ${esc(r.text)}</div>`).join('');
+  tip.classList.remove('hidden');
+  const W = stage.clientWidth, H = stage.clientHeight;
+  tip.style.left = Math.min(pos.x + 16, W - tip.offsetWidth - 8) + 'px';
+  tip.style.top = Math.min(pos.y + 16, H - tip.offsetHeight - 8) + 'px';
+}
+
+// ---------- PDF: Inhalt (Kapitel/Lesezeichen) ----------
+async function destOf(doc, dest) {
+  try {
+    if (typeof dest === 'string') dest = await doc.getDestination(dest);
+    if (!Array.isArray(dest) || !dest.length) return null;
+    const ref = dest[0];
+    const page = typeof ref === 'number' ? ref + 1 : (await doc.getPageIndex(ref)) + 1;
+    const kind = dest[1] && dest[1].name;
+    let x = null, y = null;
+    if (kind === 'XYZ') { x = dest[2]; y = dest[3]; }
+    else if (kind === 'FitH' || kind === 'FitBH') y = dest[2];
+    else if (kind === 'FitR') { x = (dest[2] + dest[4]) / 2; y = (dest[3] + dest[5]) / 2; }
+    return { page, x, y, kind };
+  } catch { return null; }
+}
+async function resolveOutline(doc, P) {
+  // Seiten der Kapitel im Hintergrund ermitteln (für Seitenzahl und Markierung)
+  const walk = async (items) => { for (const it of items || []) { if (it.dest && !it._d) it._d = await destOf(doc, it.dest); await walk(it.items); } };
+  await walk(P.outline);
+  if (state.pdf === P) renderToc();
+}
+function pageLabel(P, n) { const l = P.labels && P.labels[n - 1]; return l && String(l).trim() ? String(l) : String(n); }
+function renderToc() {
+  const isPdf = state.mode === 'pdf' && state.pdf;
+  $('#tabToc').classList.toggle('hidden', !isPdf);
+  $('#tabToc').innerHTML = 'Inhalt' + (isPdf && state.pdf.annotCount ? ` <span class="badge" title="${state.pdf.annotCount} Anmerkungen im PDF">${state.pdf.annotCount}</span>` : '');
+  if (!isPdf) { if ($('#tabToc').classList.contains('active')) switchTab('layers'); $('#tocPanel').innerHTML = ''; return; }
+  const P = state.pdf, panel = $('#tocPanel');
+  panel.innerHTML = '<div id="annotSec"></div><div id="outlineSec"></div>';
+  renderAnnotSec();
+  const host = $('#outlineSec');
+  const pg = P.page;
+  if (P.outline && P.outline.length) {
+    let n = 0;
+    const html = [];
+    // Kapitel, das die aktuelle Seite enthält (letztes Kapitel mit Seite <= aktuelle Seite)
+    let here = null;
+    const scan = (items) => { for (const it of items) { if (it._d && it._d.page <= pg && (!here || it._d.page >= here._d.page)) here = it; if (it.items) scan(it.items); } };
+    scan(P.outline);
+    const row = (it, lvl, path) => {
+      const kids = it.items && it.items.length, open = P.open.has(path) || lvl === 0 && P.outline.length < 6;
+      const id = 'toc' + (n++);
+      html.push(`<div class="toc-row ${it === here ? 'here' : ''} ${it.bold ? 'bold' : ''}" style="--lvl:${lvl}" data-path="${path}" data-id="${id}" title="${esc(it.title)}${it._d ? ' – Seite ' + esc(pageLabel(P, it._d.page)) : ''}">
+        <span class="tg">${kids ? (open ? '▾' : '▸') : ''}</span><span class="tt">${esc(it.title)}</span><span class="tp">${it._d ? esc(pageLabel(P, it._d.page)) : (it.url ? '↗' : '')}</span></div>`);
+      if (kids) { html.push(`<div class="toc-kids ${open ? '' : 'closed'}">`); it.items.forEach((c, i) => row(c, lvl + 1, path + '.' + i)); html.push('</div>'); }
+    };
+    P.outline.forEach((it, i) => row(it, 0, String(i)));
+    host.innerHTML = `<div class="sec"><span class="grow">Kapitel / Lesezeichen</span><button class="sbtn" id="tocAll" title="Alle Kapitel auf- bzw. zuklappen">alle ▾</button></div>` + html.join('');
+    const find = (path) => path.split('.').reduce((arr, i, k) => k === 0 ? arr[+i] : arr.items[+i], P.outline);
+    host.querySelectorAll('.toc-row').forEach(r => {
+      r.onclick = async (e) => {
+        const it = find(r.dataset.path);
+        if (e.target.classList.contains('tg') && it.items && it.items.length) {
+          if (P.open.has(r.dataset.path)) P.open.delete(r.dataset.path); else P.open.add(r.dataset.path);
+          renderToc(); return;
+        }
+        if (it.url) { toast('Externe Links werden aus Sicherheitsgründen nicht geöffnet: ' + it.url); return; }
+        if (!it._d && it.dest) it._d = await destOf(state.viewer.doc, it.dest);
+        if (!it._d) { toast('Dieses Lesezeichen hat kein Sprungziel'); return; }
+        if (it.items && it.items.length) P.open.add(r.dataset.path);
+        await jumpTo(it._d);
+      };
+    });
+    $('#tocAll').onclick = () => {
+      const all = []; const coll = (items, path) => items.forEach((it, i) => { const p = path ? path + '.' + i : String(i); if (it.items && it.items.length) { all.push(p); coll(it.items, p); } });
+      coll(P.outline, '');
+      if (all.every(p => P.open.has(p))) P.open.clear(); else all.forEach(p => P.open.add(p));
+      renderToc();
+    };
+    const h = host.querySelector('.toc-row.here'); if (h && $('#tabToc').classList.contains('active')) h.scrollIntoView({ block: 'nearest' });
+  } else {
+    const rows = [];
+    for (let k = 1; k <= P.pages; k++) rows.push(`<div class="toc-row ${k === pg ? 'here' : ''}" data-p="${k}" title="Seite ${k}"><span class="tg"></span><span class="tt">${P.labels && P.labels[k - 1] && String(P.labels[k - 1]) !== String(k) ? esc(P.labels[k - 1]) : 'Seite ' + k}</span><span class="tp">${k}</span></div>`);
+    host.innerHTML = `<div class="sec">Seiten (${P.pages})</div>${P.pages > 1 ? '' : ''}<div class="opts small">Dieses PDF enthält keine Kapitel/Lesezeichen.</div>` + rows.join('');
+    host.querySelectorAll('.toc-row').forEach(r => r.onclick = () => goPage(+r.dataset.p));
+  }
+}
+async function jumpTo(d) {
+  await goPage(d.page);
+  const v = state.viewer; if (!v || !v.isPdf) return;
+  if (d.x == null && d.y == null) { if (d.kind !== 'XYZ') v.zoomExtents(); return; }
+  // Zielpunkt (PDF-Koordinaten) in Weltkoordinaten der Ansicht
+  const vp = v.vp1;
+  const [vx, vy] = vp.convertToViewportPoint(d.x != null ? d.x : 0, d.y != null ? d.y : 0);
+  const wx = d.x != null ? vx : v.view.cx, wy = d.y != null ? -vy : v.view.cy;
+  // Ziel in die linke obere Ecke (wie im PDF-Programm), Zoom beibehalten
+  v.view.cx = d.x != null ? wx + (v.W / 2 - 40) / v.view.z : wx;
+  v.view.cy = wy - (v.H / 2 - 40) / v.view.z;
+  v.changed();
+  drawOverlay();
 }
 
 // ---------- PDF: Seiten und Maßstab ----------
@@ -350,23 +667,25 @@ async function goPage(n) {
   if (!state.pdf.scales[n]) {
     const prev = Object.entries(state.pdf.scales).map(([k, val]) => [Math.abs(+k - n), val]).sort((a, b) => a[0] - b[0])[0];
     const found = scalesInText(await v.pageText());
-    if (found.length === 1) { setPdfScale(found[0], false); toast(`Seite ${n}: Maßstab ${fmtScale(found[0])} aus dem Plan erkannt – bitte prüfen`); }
-    else if (prev) { setPdfScale(prev[1], false); toast(`Seite ${n}: Maßstab ${fmtScale(prev[1])} von anderer Seite übernommen – bitte prüfen`); }
+    if (found.length === 1) { setPdfScale(found[0], false, true); toast(`Seite ${n}: Maßstab ${fmtScale(found[0])} aus dem Plan erkannt – bitte prüfen`); }
+    else if (prev) { setPdfScale(prev[1], false, true); toast(`Seite ${n}: Maßstab ${fmtScale(prev[1])} von anderer Seite übernommen – bitte prüfen`); }
   }
   renderLayerPanel(); updatePdfUi(); renderMeasList(); drawOverlay();
 }
 function scalesInText(txt) {
   return [...new Set([...txt.matchAll(/\b1\s*:\s*(\d{1,4})\b/g)].map(m => +m[1]).filter(n => [5, 10, 20, 25, 50, 75, 100, 200, 250, 500, 1000, 2000, 2500, 5000].includes(n)))];
 }
-function setPdfScale(val, allUnset) {
+function setPdfScale(val, allUnset, auto) {
   if (!(val > 0)) return;
   const P = state.pdf;
   P.scales[P.page] = val;
   if (allUnset) for (let k = 1; k <= P.pages; k++) if (!P.scales[k]) P.scales[k] = val;
-  setDirty(true); updatePdfUi(); renderMeasList(); drawOverlay();
+  if (!auto) setDirty(true);
+  updatePdfUi(); renderMeasList(); drawOverlay();
 }
 function updatePdfUi() {
   const isPdf = state.mode === 'pdf';
+  if (!isPdf) renderToc();
   $('#pdfScaleWrap').classList.toggle('hidden', !isPdf);
   $('#pdfCtl').classList.toggle('hidden', !isPdf || state.pdf.pages < 2);
   if (!isPdf) return;
@@ -374,7 +693,9 @@ function updatePdfUi() {
   $('#pdfScale').value = sc ? (Math.abs(sc - Math.round(sc)) < 0.005 ? String(Math.round(sc)) : num(sc, 2)) : '';
   $('#pdfScale').placeholder = 'nicht gesetzt';
   $('#pdfScaleWrap').classList.toggle('warn', !sc);
-  $('#pdfPage').textContent = `Seite ${P.page} / ${P.pages}`;
+  if (document.activeElement !== $('#pdfPageNo')) $('#pdfPageNo').value = P.page;
+  renderToc();
+  $('#pdfPageCount').textContent = `/ ${P.pages}`;
   $('#pdfPrev').disabled = P.page <= 1; $('#pdfNext').disabled = P.page >= P.pages;
 }
 async function calibrate(p, q) {
@@ -398,9 +719,9 @@ async function load3D(r) {
   setLoading(true, 'Lese IFC-Modell …'); await nextFrame();
   state.mode = '3d';
   $('#bg').value = state.ui.bg;
-  const v = new Viewer3D($('#viewHost'), () => drawOverlay());
+  const v = new Viewer3D(cur.host, () => { if (state.viewer === v) drawOverlay(); });
   v.setBackground(state.ui.bg === 'dark' ? 'dark' : 'light');
-  v.afterRender = () => drawOverlay();
+  v.afterRender = () => { if (state.viewer === v) drawOverlay(); };
   state.viewer = v;
   v.resize();
   if (state.ui.snapModes3d) Object.assign(v.snapModes, state.ui.snapModes3d);
@@ -722,6 +1043,45 @@ function composeImage() {
   ctx.fillStyle = '#fff'; ctx.textBaseline = 'middle'; ctx.fillText(txt, 12, c.height / dpr - 15);
   return c.toDataURL('image/png');
 }
+// ---------- Als PDF speichern ----------
+async function exportPdf() {
+  const v = state.viewer; if (!v || !state.file) { toast('Bitte zuerst eine Datei öffnen'); return; }
+  const base = state.file.name.replace(/\.[^.]+$/, '');
+  const dir = state.file.path.slice(0, state.file.path.length - state.file.name.length);
+  try {
+    if (v.isPdf) {
+      const list = ann.list.filter(a => ['dist', 'chain', 'angle', 'area', 'note', 'cloud'].includes(a.type));
+      if (!list.length) { toast('Es gibt noch keine eigenen Messungen oder Notizen, die ins PDF übernommen werden könnten'); return; }
+      const unscaled = [...new Set(list.map(a => a.page || 1))].filter(pg => !state.pdf.scales[pg]);
+      if (unscaled.length && list.some(a => ['dist', 'chain', 'area'].includes(a.type))) toast(`Hinweis: Seite ${unscaled.join(', ')} ohne Maßstab – dort stehen Papiermaße im PDF`);
+      setLoading(true, 'Erzeuge PDF mit Anmerkungen …'); await nextFrame();
+      const res = await exportPdfWithAnnotations({
+        srcBytes: state.pdf.src, pdfjsDoc: v.doc, annotations: list,
+        valueOf: (a) => ann.value(a), typeName: (a) => TYPE_NAMES[a.type] || a.type,
+        author: state.user ? `${state.user} (Planviewer)` : 'Planviewer', title: state.file.name
+      });
+      setLoading(false);
+      const r = await pv.savePdf(dir + base + ' - Anmerkungen.pdf', res.bytes);
+      if (r && r.ok) toast(`PDF gespeichert: ${res.count} Anmerkung(en) als Kommentare übernommen`);
+      else if (r && r.error) toast(r.error, true);
+    } else {
+      setLoading(true, 'Erzeuge PDF der Ansicht …'); await nextFrame();
+      const dataUrl = composeImage();
+      const bin = atob(dataUrl.split(',')[1]); const png = new Uint8Array(bin.length); for (let i = 0; i < bin.length; i++) png[i] = bin.charCodeAt(i);
+      const c = v.snapshot();
+      const bytes = await exportImagePdf({ pngBytes: png, widthPx: c.width, heightPx: c.height, caption: `${state.file.name} · ${new Date().toLocaleDateString('de-DE')} · ${ann.list.length} Messung(en) · Planviewer` });
+      setLoading(false);
+      const r = await pv.savePdf(dir + base + ' - Ansicht.pdf', bytes);
+      if (r && r.ok) toast('Ansicht als PDF gespeichert');
+      else if (r && r.error) toast(r.error, true);
+    }
+  } catch (e) {
+    setLoading(false); console.error(e);
+    const msg = /encrypt/i.test(String(e && (e.name + e.message))) ? 'Das PDF ist geschützt (verschlüsselt) – es können keine Kommentare eingefügt werden.' : 'PDF konnte nicht erzeugt werden: ' + (e.message || e);
+    toast(msg, true);
+  }
+}
+
 async function copyImage() { const d = composeImage(); if (!d) return; await pv.copyImage(d); toast('Bild in die Zwischenablage kopiert'); }
 async function savePng() {
   const d = composeImage(); if (!d) return;
@@ -786,8 +1146,10 @@ function computeSnap(pos, shift) {
   return s;
 }
 
+const UI_OVER_STAGE = '#pdfCtl, #viewCtl, #layerPop, #welcome, #loading';
 stage.addEventListener('pointerdown', (e) => {
   const v = state.viewer;
+  if (e.target.closest(UI_OVER_STAGE)) return;
   if (!v || e.button !== 0 || !e.shiftKey || ann.tool === 'layer' || ann.pending.length) return;
   const pos = evPos(e);
   const hit = ann.hitTest(pos.x, pos.y);
@@ -802,7 +1164,8 @@ stage.addEventListener('pointerdown', (e) => {
 }, true);
 stage.addEventListener('pointerdown', (e) => {
   if (!state.viewer) return;
-  if (!e.target.closest('#layerPop')) closeLayerPop(); else return;
+  if (e.target.closest(UI_OVER_STAGE)) return;
+  closeLayerPop();
   const pos = evPos(e);
   down = { x: pos.x, y: pos.y, btn: e.button, t: performance.now(), moved: false, lastX: pos.x, lastY: pos.y };
   if (state.viewer.kind === '2d') { stage.setPointerCapture(e.pointerId); }
@@ -841,7 +1204,12 @@ function updateHover(pos, shift) {
     $('#stSnap').textContent = li >= 0 ? 'Ebene: ' + v.scene.layers[li].name : '';
     return;
   }
-  if (ann.tool !== 'select') {
+  if (ann.tool === 'dist' && ann.pending.length >= 2) {
+    // 3. Schritt: Maßlinie folgt der Maus
+    ann.previewOff = dimOffset(pos); ann.hover = null; state.hoverSnap = null;
+    $('#stSnap').textContent = 'Lage der Maßlinie';
+    drawOverlay();
+  } else if (ann.tool !== 'select') {
     const s = computeSnap(pos, shift);
     state.hoverSnap = s;
     ann.hover = s ? s.p : null;
@@ -851,7 +1219,11 @@ function updateHover(pos, shift) {
       else $('#stCoord').textContent = '';
     }
     drawOverlay();
-  } else { $('#stSnap').textContent = ''; }
+  } else {
+    $('#stSnap').textContent = '';
+    if (v.isPdf) showAnnotTip(annotAt(pos), pos);
+  }
+  if (!(v.isPdf && ann.tool === 'select')) $('#annotTip').classList.add('hidden');
 }
 stage.addEventListener('pointerup', async (e) => {
   const v = state.viewer; if (!v || !down) return;
@@ -863,12 +1235,13 @@ stage.addEventListener('pointerup', async (e) => {
   if (d.btn === 0) await onClick(pos, e);
   else if (d.btn === 2) {
     if ((ann.tool === 'area' || ann.tool === 'chain') && ann.pending.length) { await ann.finish(); updateStatus(); }
+    else if (ann.tool === 'dist' && ann.pending.length >= 2) { await ann.placeDim(null); updateStatus(); }
     else if (ann.tool !== 'select' && ann.pending.length) { ann.cancel(); updateStatus(); }
   }
 });
 stage.addEventListener('contextmenu', (e) => e.preventDefault());
 stage.addEventListener('dblclick', async (e) => {
-  const v = state.viewer; if (!v) return;
+  const v = state.viewer; if (!v || e.target.closest(UI_OVER_STAGE)) return;
   if (ann.tool === 'area' || ann.tool === 'chain') {
     // Doppelklick hat bereits zwei Punkte gesetzt → doppelte entfernen
     const P = ann.pending;
@@ -889,7 +1262,7 @@ stage.addEventListener('wheel', (e) => {
   v.zoomAt(pos.x, pos.y, f);
   updateHover(pos, e.shiftKey);
 }, { passive: false });
-stage.addEventListener('pointerleave', () => { state.hoverSnap = null; ann.hover = null; drawOverlay(); });
+stage.addEventListener('pointerleave', () => { state.hoverSnap = null; ann.hover = null; $('#annotTip').classList.add('hidden'); drawOverlay(); });
 
 async function onClick(pos, e) {
   const v = state.viewer;
@@ -908,11 +1281,19 @@ async function onClick(pos, e) {
     if (v.kind === '3d') { const h = v.pick(pos.x, pos.y); showProps(h ? h.id : null); }
     return;
   }
+  if (ann.tool === 'dist' && ann.pending.length >= 2) { await ann.placeDim(dimOffset(pos)); updateStatus(); updateHover(pos, e.shiftKey); return; }
   const s = computeSnap(pos, e.shiftKey);
   if (!s) { toast('Kein Bauteil unter dem Mauszeiger'); return; }
   await ann.click(s.p, false);
   updateStatus();
   updateHover(pos, e.shiftKey);
+}
+// Versatz der Maßlinie aus der Mausposition (Bildschirm → Welt, in 2D und 3D)
+function dimOffset(pos) {
+  const v = state.viewer, P = ann.pending;
+  const mid = { x: (P[0].x + P[1].x) / 2, y: (P[0].y + P[1].y) / 2, z: ((P[0].z || 0) + (P[1].z || 0)) / 2 };
+  const m = v.project(mid); if (!m) return null;
+  return v.screenDeltaToWorld(pos.x - m.x, pos.y - m.y, mid);
 }
 function updateStatus() { $('#stHint').textContent = state.viewer ? ann.hint() : ''; }
 function scrollMeasIntoView(id) { const el = $(`#measList .meas[data-id="${id}"]`); if (el) el.scrollIntoView({ block: 'nearest' }); }
@@ -925,6 +1306,14 @@ window.addEventListener('keydown', async (e) => {
   const k = e.key.toLowerCase();
   if (e.ctrlKey && k === 'o') { e.preventDefault(); openDialog(); return; }
   if (e.ctrlKey && k === 'n') { e.preventDefault(); pv.newWindow(); return; }
+  if (e.ctrlKey && (k === 'w' || e.key === 'F4')) { e.preventDefault(); if (cur) closeDoc(cur); return; }
+  if (e.ctrlKey && (e.key === 'Tab' || e.key === 'PageDown' || e.key === 'PageUp') && docs.length > 1) {
+    e.preventDefault();
+    const back = e.key === 'PageUp' || (e.key === 'Tab' && e.shiftKey);
+    const i = docs.indexOf(cur); activate(docs[(i + (back ? -1 : 1) + docs.length) % docs.length]); return;
+  }
+  if (e.altKey && /^[1-9]$/.test(e.key) && docs[+e.key - 1]) { e.preventDefault(); activate(docs[+e.key - 1]); return; }
+  if (e.ctrlKey && e.shiftKey && k === 's') { e.preventDefault(); exportPdf(); return; }
   if (e.ctrlKey && k === 's') { e.preventDefault(); saveAnnotations(); return; }
   if (e.ctrlKey && k === 'z') { e.preventDefault(); if (ann.tool === 'layer' && undoLayerHide()) return; ann.undoLast(); updateStatus(); return; }
   if (e.shiftKey && e.key.startsWith('Arrow') && ann.selected && state.viewer) {
@@ -987,12 +1376,12 @@ function applyUi() {
 async function init() {
   icons();
   const ini = await pv.getInitial();
-  state.version = ini.version; state.recent = ini.recent || [];
+  state.version = ini.version; state.recent = ini.recent || []; state.user = ini.user || '';
   Object.assign(state.ui, ini.settings || {});
   applyUi(); renderRecent(); updateTitle(); renderMeasList();
   $('#aboutLine').textContent = `Planviewer ${state.version}${BUILD ? ' · Build ' + BUILD : ''} · Ingenieurbüro Kuhlmann GbR · DWG/DXF über LibreDWG (GPL), PDF über pdf.js, IFC über web-ifc, Darstellung three.js`;
 
-  $('#btnOpen').onclick = openDialog; $('#btnOpen2').onclick = openDialog;
+  $('#btnOpen').onclick = openDialog; $('#btnOpen2').onclick = openDialog; $('#tabAdd').onclick = openDialog;
   $('#btnNewWin').onclick = () => pv.newWindow();
   $('#btnRecent').onclick = (e) => { e.stopPropagation(); const m = $('#recentMenu'); const o = m.classList.contains('open'); closeMenus(); if (!o) m.classList.add('open'); };
   $('#btnSnapMenu').onclick = (e) => { e.stopPropagation(); const m = $('#snapMenu'); const o = m.classList.contains('open'); closeMenus(); if (!o) { renderSnapMenu(); m.classList.add('open'); } };
@@ -1001,7 +1390,7 @@ async function init() {
   $('#btnSnap').onclick = () => toggleSnap();
   $$('.tool').forEach(b => b.onclick = () => { setTool(b.dataset.tool); updateStatus(); });
   $('#btnFit').onclick = () => state.viewer && state.viewer.zoomExtents();
-  $('#btnCopyImg').onclick = copyImage; $('#btnPng').onclick = savePng; $('#btnSave').onclick = saveAnnotations;
+  $('#btnCopyImg').onclick = copyImage; $('#btnPng').onclick = savePng; $('#btnPdf').onclick = exportPdf; $('#btnSave').onclick = saveAnnotations;
   $('#btnCopyList').onclick = copyList;
   $('#btnClearMeas').onclick = () => ann.clear();
   $('#btnLoadMeas').onclick = async () => { const r = await pv.loadAnnotationsDialog(); if (r && r.annotations) { ann.snapshot(); ann.list.push(...r.annotations.map(a => Object.assign({}, a, { id: undefined }))); ann.load(ann.list); setDirty(true); renderMeasList(); drawOverlay(); toast(`${r.annotations.length} Messung(en) geladen`); } else if (r && r.error) toast(r.error, true); };
@@ -1020,6 +1409,8 @@ async function init() {
   $('#btnHelp').onclick = () => $('#help').classList.remove('hidden');
   $('#helpClose').onclick = () => $('#help').classList.add('hidden');
   $('#help').onclick = (e) => { if (e.target.id === 'help') $('#help').classList.add('hidden'); };
+  $('#pdfPageNo').onchange = (e) => { const n = parseInt(e.target.value, 10); if (n >= 1 && state.pdf) goPage(n); else updatePdfUi(); };
+  $('#pdfPageNo').onkeydown = (e) => { e.stopPropagation(); if (e.key === 'Enter') e.target.blur(); if (e.key === 'Escape') { updatePdfUi(); e.target.blur(); } };
   $('#pdfPrev').onclick = () => goPage(state.pdf.page - 1);
   $('#pdfNext').onclick = () => goPage(state.pdf.page + 1);
   $('#pdfScale').onchange = (e) => {
@@ -1040,15 +1431,16 @@ async function init() {
   window.addEventListener('dragover', (e) => e.preventDefault());
   window.addEventListener('drop', async (e) => {
     e.preventDefault(); dragDepth = 0; $('#dropHint').classList.add('hidden');
-    const f = e.dataTransfer.files && e.dataTransfer.files[0]; if (!f) return;
-    const p = pv.pathForFile(f);
-    if (p) openPath(p);
-    else { const buf = new Uint8Array(await f.arrayBuffer()); loadPayload({ path: f.name, name: f.name, ext: '.' + f.name.split('.').pop().toLowerCase(), data: buf, size: f.size }); }
+    const files = [...(e.dataTransfer.files || [])]; if (!files.length) return;
+    const paths = files.map(f => pv.pathForFile(f)).filter(Boolean);
+    if (paths.length) openPaths(paths);
+    else for (const f of files) { const buf = new Uint8Array(await f.arrayBuffer()); await loadPayload({ path: f.name, name: f.name, ext: '.' + f.name.split('.').pop().toLowerCase(), data: buf, size: f.size }); }
   });
 
   new ResizeObserver(() => resizeAll()).observe(stage);
-  pv.onSaveBeforeClose(async () => { const ok = await saveAnnotations(); if (ok) pv.closeNow(); });
-  if (ini.file) openPath(ini.file);
+  pv.onSaveBeforeClose(async () => { const ok = await saveAllDirty(); if (ok) pv.closeNow(); });
+  pv.onOpenFiles((files) => openPaths(files));
+  if (ini.files && ini.files.length) openPaths(ini.files);
   // Testzugriff
   Object.assign(window.__pvTest, { state, ann, loadPayload, setTool, onClick, computeSnap, composeImage, showProps, viewState, applyViewState });
 }

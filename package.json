@@ -1,7 +1,7 @@
 {
   "name": "planviewer",
   "productName": "Planviewer",
-  "version": "0.0.3",
+  "version": "0.0.9",
   "description": "DWG/DXF- und IFC-Viewer mit Messen und Beschriften",
   "author": "Ingenieurbüro Kuhlmann GbR",
   "license": "GPL-3.0-or-later",
@@ -58,14 +58,15 @@
     "compression": "maximum"
   },
   "devDependencies": {
-    "@mlightcad/libredwg-web": "^0.9.6",
-    "electron": "^45.5.0",
-    "electron-builder": "^26.18.0",
-    "esbuild": "^0.28.2",
-    "pdfjs-dist": "^6.5.438",
-    "resedit": "^3.1.1",
-    "three": "^0.187.0",
-    "three-mesh-bvh": "^0.10.0",
-    "web-ifc": "^0.0.81"
+    "@mlightcad/libredwg-web": "0.9.6",
+    "electron": "45.5.0",
+    "electron-builder": "26.18.0",
+    "esbuild": "0.28.2",
+    "pdf-lib": "1.17.1",
+    "pdfjs-dist": "6.5.438",
+    "resedit": "3.1.1",
+    "three": "0.187.0",
+    "three-mesh-bvh": "0.10.0",
+    "web-ifc": "0.0.81"
   }
 }
