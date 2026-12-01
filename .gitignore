@@ -1,0 +1,12 @@
+# Planviewer – nicht ins Repository
+# Bibliotheken (werden von npm install geladen)
+node_modules/
+# Gebautes Programm
+dist/
+# Wird von build.mjs aus src/ erzeugt
+app/renderer/
+# Messungen zu Testplänen
+*.planviewer.json
+# Windows
+Thumbs.db
+desktop.ini

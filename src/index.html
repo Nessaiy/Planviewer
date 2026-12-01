@@ -1,0 +1,204 @@
+<!DOCTYPE html>
+<html lang="de">
+<head>
+<meta charset="utf-8">
+<meta http-equiv="Content-Security-Policy" content="default-src 'self' app:; script-src 'self' app: 'wasm-unsafe-eval' 'unsafe-eval'; style-src 'self' app: 'unsafe-inline'; img-src 'self' app: data: blob:; worker-src 'self' app: blob:; connect-src 'self' app: data: blob:">
+<title>Planviewer</title>
+<link rel="stylesheet" href="styles.css">
+</head>
+<body>
+<header id="toolbar">
+  <div class="brand" title="Planviewer – Ingenieurbüro Kuhlmann"><span class="logo"></span><span>Planviewer</span></div>
+  <div class="tgroup">
+    <button id="btnOpen" class="tb wide" title="Plan oder Modell öffnen (Strg+O)&#10;DWG, DXF, PDF oder IFC"><i data-icon="open"></i><span>Öffnen</span></button>
+    <div class="dd">
+      <button id="btnRecent" class="tb" title="Zuletzt geöffnete Dateien"><i data-icon="recent"></i></button>
+      <div id="recentMenu" class="menu"></div>
+    </div>
+    <button id="btnNewWin" class="tb" title="Neues Fenster (Strg+N)&#10;z. B. um zwei Pläne nebeneinander zu öffnen"><i data-icon="window"></i></button>
+  </div>
+  <div class="tgroup" id="tools">
+    <button class="tb tool active" data-tool="select" title="Auswählen / Navigieren (Esc)&#10;Linke Maustaste ziehen = verschieben (2D) bzw. drehen (3D)"><i data-icon="cursor"></i><span>Auswahl</span></button>
+    <button class="tb tool" data-tool="dist" title="Strecke messen (M)&#10;Zwei Punkte anklicken. Umschalttaste = waagerecht/senkrecht"><i data-icon="dist"></i><span>Strecke</span></button>
+    <button class="tb tool" data-tool="chain" title="Kette messen (K)&#10;Mehrere Punkte nacheinander, Doppelklick/Enter beendet. Zeigt Teil- und Gesamtlängen"><i data-icon="chain"></i><span>Kette</span></button>
+    <button class="tb tool" data-tool="angle" title="Winkel messen (W)&#10;1. Scheitelpunkt, 2. Punkt auf Schenkel 1, 3. Punkt auf Schenkel 2"><i data-icon="angle"></i><span>Winkel</span></button>
+    <button class="tb tool" data-tool="area" title="Fläche messen (A)&#10;Eckpunkte anklicken, Doppelklick/Enter/Rechtsklick schließt die Fläche"><i data-icon="area"></i><span>Fläche</span></button>
+    <button class="tb tool" data-tool="note" title="Notiz mit Pfeil (N)&#10;1. Pfeilspitze, 2. Textposition, dann Text eingeben"><i data-icon="note"></i><span>Notiz</span></button>
+    <button class="tb tool" data-tool="cloud" title="Revisionswolke (R)&#10;Zwei Ecken anklicken, optional Text"><i data-icon="cloud"></i><span>Wolke</span></button>
+  </div>
+  <div class="tgroup">
+    <button class="tb tool" data-tool="layer" id="btnLayerTool" title="Ebene finden (E) – nur DWG/DXF&#10;Linie, Text oder Schraffur anklicken: zeigt die Ebene und bietet Ausblenden an.&#10;Umschalt+Klick blendet die Ebene sofort aus, Strg+Z blendet sie wieder ein."><i data-icon="layerfind"></i><span>Ebene finden</span></button>
+  </div>
+  <div class="tgroup">
+    <div class="dd">
+      <button id="btnSnap" class="tb toggle on" title="Objektfang ein/aus (F3)&#10;Pfeil rechts: Fangarten wählen"><i data-icon="snap"></i><span>Fang</span></button>
+      <button id="btnSnapMenu" class="tb mini" title="Fangarten wählen">▾</button>
+      <div id="snapMenu" class="menu"></div>
+    </div>
+    <label class="colorpick" title="Farbe für neue Messungen/Beschriftungen"><input type="color" id="annColor" value="#ff5a1f"></label>
+  </div>
+  <div class="tgroup">
+    <button id="btnFit" class="tb" title="Alles zeigen (Pos1 oder F)"><i data-icon="fit"></i></button>
+    <button id="btnCopyImg" class="tb" title="Ansicht mit Messungen als Bild in die Zwischenablage (Strg+Umschalt+C)&#10;z. B. zum Einfügen in Word oder E-Mail"><i data-icon="copy"></i></button>
+    <button id="btnPng" class="tb" title="Ansicht mit Messungen als PNG-Bild speichern"><i data-icon="image"></i></button>
+    <button id="btnSave" class="tb" title="Speichern (Strg+S): Messungen und ausgeblendete Ebenen/Bauteile&#10;Werden neben der Plandatei als .planviewer.json abgelegt und beim nächsten Öffnen automatisch geladen"><i data-icon="save"></i></button>
+  </div>
+  <div class="spacer"></div>
+  <div class="tgroup"><button id="btnHelp" class="tb" title="Tastenkürzel und Hilfe (F1)"><i data-icon="help"></i></button></div>
+</header>
+
+<main>
+  <aside id="side">
+    <div class="tabs">
+      <button class="tab active" data-tab="layers" id="tabLayers" title="Ebenen (2D) bzw. Modellstruktur (3D)">Ebenen</button>
+      <button class="tab" data-tab="meas" title="Liste aller Messungen und Beschriftungen">Messungen <span id="measCount" class="badge">0</span></button>
+    </div>
+    <div class="tabpage active" id="page-layers">
+      <div id="layerPanel"></div>
+    </div>
+    <div class="tabpage" id="page-meas">
+      <div class="paneltools">
+        <button id="btnCopyList" class="sbtn" title="Alle Messungen als Tabelle in die Zwischenablage (für Excel/Word)">Liste kopieren</button>
+        <button id="btnLoadMeas" class="sbtn" title="Messungen aus einer .planviewer.json laden">Laden…</button>
+        <button id="btnClearMeas" class="sbtn danger" title="Alle Messungen löschen (Rückgängig mit Strg+Z)">Alle löschen</button>
+      </div>
+      <div id="measList"></div>
+    </div>
+  </aside>
+
+  <section id="stage">
+    <div id="viewHost"></div>
+    <canvas id="overlay"></canvas>
+    <div id="viewCtl" class="hidden">
+      <button data-view="iso" title="Isometrie">Iso</button>
+      <button data-view="top" title="Draufsicht (von oben)">Oben</button>
+      <button data-view="front" title="Ansicht von vorne (Blick in +Y)">Vorne</button>
+      <button data-view="right" title="Ansicht von rechts (Blick in −X)">Rechts</button>
+      <button data-view="back" title="Ansicht von hinten">Hinten</button>
+      <button data-view="left" title="Ansicht von links">Links</button>
+      <span class="sep"></span>
+      <button id="btnProj" class="toggle" title="Parallelprojektion (P) – ohne perspektivische Verzerrung">Parallel</button>
+      <button id="btnEdges" class="toggle on" title="Körperkanten anzeigen">Kanten</button>
+    </div>
+    <div id="pdfCtl" class="hidden">
+      <button id="pdfPrev" title="Vorherige Seite (Bild ↑)">◀</button>
+      <span id="pdfPage">Seite 1 / 1</span>
+      <button id="pdfNext" title="Nächste Seite (Bild ↓)">▶</button>
+    </div>
+    <div id="pdfBusy" class="hidden" title="PDF wird gezeichnet …"><div class="spinner small"></div></div>
+    <div id="welcome">
+      <div class="wbox">
+        <div class="wlogo"></div>
+        <h1>Planviewer</h1>
+        <p>DWG-, DXF- und PDF-Pläne (2D) sowie IFC-Modelle (3D) ansehen, messen und beschriften.</p>
+        <button id="btnOpen2" class="big">Datei öffnen…</button>
+        <p class="small">oder Datei hierher ziehen</p>
+        <div id="welcomeRecent"></div>
+      </div>
+    </div>
+    <div id="layerPop" class="hidden"></div>
+    <div id="dropHint" class="hidden"><div>Datei hier ablegen</div></div>
+    <div id="loading" class="hidden"><div class="spinner"></div><div id="loadingText">Lade …</div></div>
+  </section>
+
+  <aside id="props" class="hidden">
+    <div class="phead"><span>Eigenschaften</span><button id="btnCloseProps" class="x" title="Eigenschaften ausblenden">×</button></div>
+    <div id="propBody"></div>
+  </aside>
+</main>
+
+<footer id="status">
+  <span id="stHint"></span>
+  <span class="spacer"></span>
+  <span id="stLayer" title="Ebene unter dem Mauszeiger"></span>
+  <span id="stSnap"></span>
+  <span id="stCoord" title="Koordinaten unter dem Mauszeiger"></span>
+  <span id="stFile"></span>
+  <span class="settings">
+    <span id="pdfScaleWrap" class="hidden" title="Maßstab der PDF-Seite. Erst damit stimmen die Messwerte (sonst Papiermaße).">
+      <label>Maßstab 1:<input id="pdfScale" list="scaleList" size="6" placeholder="nicht gesetzt" title="Maßstab der PDF-Seite, z. B. 50 für 1:50. Enter übernimmt."></label>
+      <datalist id="scaleList"><option value="1"><option value="5"><option value="10"><option value="20"><option value="25"><option value="50"><option value="100"><option value="200"><option value="250"><option value="500"><option value="1000"></datalist>
+      <button id="btnCalib" class="sbtn" title="Maßstab an einer bekannten Strecke ermitteln: zwei Punkte anklicken, dann die wahre Länge eingeben">Kalibrieren</button>
+    </span>
+    <label title="Einheit der Zeichnungsdatei (wird aus der DWG/DXF gelesen, falls angegeben)" id="lblDrawUnit">Zeichnung
+      <select id="drawUnit"><option value="mm">mm</option><option value="cm">cm</option><option value="m">m</option><option value="in">Zoll</option><option value="ft">Fuß</option></select>
+    </label>
+    <label title="Einheit, in der Messwerte angezeigt werden">Anzeige
+      <select id="dispUnit"><option value="mm">mm</option><option value="cm">cm</option><option value="m">m</option></select>
+    </label>
+    <label title="Nachkommastellen der Messwerte">Stellen
+      <select id="decimals"><option value="0">0</option><option value="1">0,0</option><option value="2">0,00</option><option value="3">0,000</option></select>
+    </label>
+    <label title="Hintergrund der Ansicht">Hintergrund
+      <select id="bg"><option value="dark">Dunkel</option><option value="light">Hell</option><option value="mono">Hell, schwarz-weiß</option></select>
+    </label>
+  </span>
+</footer>
+
+<div id="modal" class="hidden">
+  <div class="mbox">
+    <div id="mTitle">Text</div>
+    <textarea id="mInput" rows="3"></textarea>
+    <div class="mbtns"><span class="small">Enter = OK · Umschalt+Enter = neue Zeile</span><button id="mCancel">Abbrechen</button><button id="mOk" class="primary">OK</button></div>
+  </div>
+</div>
+<div id="help" class="hidden">
+  <div class="hbox">
+    <button class="x" id="helpClose">×</button>
+    <h2>Planviewer – Bedienung</h2>
+    <div class="cols">
+      <div>
+        <h3>Navigation 2D (DWG/DXF)</h3>
+        <table>
+          <tr><td>Mausrad</td><td>Zoomen (um den Mauszeiger)</td></tr>
+          <tr><td>Linke oder mittlere Taste ziehen</td><td>Verschieben</td></tr>
+          <tr><td>Doppelklick mittlere Taste, Pos1, F</td><td>Alles zeigen</td></tr>
+        </table>
+        <h3>PDF</h3>
+        <table>
+          <tr><td>Maßstab</td><td>unten rechts eintragen (z. B. 50 für 1:50) oder „Kalibrieren“: zwei Punkte einer bekannten Strecke anklicken und die wahre Länge eingeben</td></tr>
+          <tr><td>Fang</td><td>bei CAD-PDFs auf die Vektorlinien; bei Scans kein Fang</td></tr>
+          <tr><td>Ebenen</td><td>PDF-Ebenen (falls vorhanden) wie bei DWG ein-/ausblenden</td></tr>
+        </table>
+        <h3>Navigation 3D (IFC)</h3>
+        <table>
+          <tr><td>Linke Taste ziehen</td><td>Drehen</td></tr>
+          <tr><td>Rechte/mittlere Taste ziehen</td><td>Verschieben</td></tr>
+          <tr><td>Mausrad</td><td>Zoomen</td></tr>
+          <tr><td>Doppelklick auf Bauteil</td><td>Drehpunkt setzen</td></tr>
+          <tr><td>Klick auf Bauteil</td><td>Eigenschaften anzeigen</td></tr>
+        </table>
+      </div>
+      <div>
+        <h3>Messen &amp; Beschriften</h3>
+        <table>
+          <tr><td>M</td><td>Strecke</td></tr>
+          <tr><td>K</td><td>Kette (Teil- und Gesamtlängen)</td></tr>
+          <tr><td>W</td><td>Winkel</td></tr>
+          <tr><td>A</td><td>Fläche</td></tr>
+          <tr><td>N</td><td>Notiz mit Pfeil</td></tr>
+          <tr><td>R</td><td>Revisionswolke</td></tr>
+          <tr><td>Bild ↑ / Bild ↓</td><td>PDF: vorherige/nächste Seite</td></tr>
+          <tr><td>E</td><td>Ebene finden (2D): Linie anklicken → Ebene ausblenden; Umschalt+Klick = sofort ausblenden</td></tr>
+          <tr><td>Umschalt + Ziehen</td><td>Messung/Notiz/Wolke verschieben (vorher anklicken oder direkt darauf ziehen)</td></tr>
+          <tr><td>Umschalt + Pfeiltasten</td><td>gewählte Messung schrittweise verschieben (mit Strg größere Schritte)</td></tr>
+          <tr><td>Umschalt (gedrückt)</td><td>orthogonal (waagerecht/senkrecht)</td></tr>
+          <tr><td>F3</td><td>Objektfang ein/aus</td></tr>
+          <tr><td>Esc</td><td>Abbrechen / Auswahl</td></tr>
+          <tr><td>Entf</td><td>gewählte Messung löschen</td></tr>
+          <tr><td>Strg+Z / Strg+Y</td><td>Rückgängig / Wiederholen</td></tr>
+          <tr><td>Strg+S</td><td>Messungen speichern</td></tr>
+          <tr><td>Strg+Umschalt+C</td><td>Bild in Zwischenablage</td></tr>
+        </table>
+      </div>
+    </div>
+    <p class="small">Beim Messen kann trotzdem mit gedrückter Maustaste verschoben/gedreht werden – ein kurzer Klick setzt den Punkt.
+    Fangsymbole: □ Endpunkt/Ecke · △ Mitte · ○ Zentrum · ✕ Schnittpunkt · ⊾ Lot · ⧖ Nächster/Kante.
+    Messungen und ausgeblendete Ebenen/Bauteile werden mit Strg+S neben der Plandatei als <i>Dateiname.planviewer.json</i> gespeichert und beim Öffnen automatisch geladen.</p>
+    <p class="small" id="aboutLine"></p>
+  </div>
+</div>
+<div id="toast"></div>
+<script type="module" src="bundle.js"></script>
+</body>
+</html>
